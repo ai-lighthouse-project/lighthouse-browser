@@ -122,8 +122,12 @@
   b.pickBtn = btn(ICONS.pointer, "Pick an element to show the agent (Esc to cancel)", () => bwMode(b, bwModeOn(b) === "pick" ? null : "pick"), { "aria-pressed": "false" });
   b.areaBtn = btn(ICONS.area, "Pick an area by dragging over the page (Esc to cancel)", () => bwMode(b, bwModeOn(b) === "area" ? null : "area"), { "aria-pressed": "false" });
   // design mode (the backend's design.py): the page's look changed by hand, in the page itself, where it is all drawn
-  b.designBtn = btn(ICONS.design, "Design mode: change the page's spacing, sizes, text and colors by hand, then send the changes to the agent (Esc to leave)",
-    () => { if (bwModeOn(b)) bwMode(b, null); post("design", { on: !b.state?.design?.on }).catch(bwSay(b)); }, { "aria-pressed": "false" });
+  // Option-click (Alt-click): on in 3 s, holding open what is hovered then -- a menu or card that opens on hover
+  b.designBtn = btn(ICONS.design, "Design mode: change the page's spacing, sizes, text and colors by hand, then send the changes to the agent (Esc to leave). Option-click: on in 3 s, to hover a menu open first", () => {}, { "aria-pressed": "false" });
+  b.designBtn.onclick = (ev) => {
+    if (bwModeOn(b)) bwMode(b, null);
+    post("design", ev.altKey ? { action: "later" } : { on: !b.state?.design?.on }).catch(bwSay(b));
+  };
   b.moreBtn = btn(ICONS.more, "More", () => moreMenu(), { "aria-haspopup": "menu" });
   b.dlBtn = bwDownloadsButton(b);
   b.mine = el("span", { class: "mine", hidden: "", text: "Your Chrome",
@@ -1371,12 +1375,16 @@
   function bwDesign(b) {
     const d = (b.state && b.state.design) || { on: false, pending: [], sent: 0 };
     b.designBtn.setAttribute("aria-pressed", String(!!d.on));
-    const sig = signature([d.on, d.sent, d.pending.map((c) => [c.id, c.label, c.what])]);
+    const sig = signature([d.on, d.sent, d.in || 0, d.pending.map((c) => [c.id, c.label, c.what])]);
     if (b.design.dataset.sig === sig) return;
     b.design.dataset.sig = sig;
-    b.design.hidden = !d.on && !d.pending.length && !d.sent;
+    b.design.hidden = !d.on && !d.pending.length && !d.sent && !d.in;
     const act = (action, more) => () => post("design", { action, ...more }).catch(bwSay(b));
     const n = d.pending.length;
+    if (d.in) return void b.design.replaceChildren(      // a delayed start's countdown (the backend's design_later)
+      el("span", { class: "lbl", text: `Design mode in ${d.in} s: hover what should stay open, and keep the pointer there` }),
+      el("span", { class: "grow" }),
+      el("button", { type: "button", class: "quiet", text: "Cancel", onclick: act("later") }));
     b.design.replaceChildren(
       el("span", { class: "lbl", text: n ? "Design changes:" : d.sent ? `${d.sent} sent to the agent, still shown on the page` : "Design mode: click an element on the page to change it" }),
       ...d.pending.map((c) => el("span", { class: "pk", title: `${c.label}\n${c.what}` },
@@ -1549,6 +1557,8 @@
       NATIVE ? el("div", { class: "zoomrow" }, el("span", { text: "Zoom" }), zoomBtn("Zoom out", "−", -1),
         zs, zoomBtn("Zoom in", "+", 1)) : null,
       item("Find in page…", `${KEY}F`, () => bwFindOpen(b)),
+      item("Design mode in 3 seconds", "", () => post("design", { action: "later" }).catch(bwSay(b)),
+        { title: "Then hover a menu or card open: the mode holds it open as it turns on" }),
       el("hr"),
       item("Sites agents may use…", "", () => sitesSheet()),
       el("button", { type: "button", role: "menuitem", disabled: mine ? "" : null,

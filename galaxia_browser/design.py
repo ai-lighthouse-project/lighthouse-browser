@@ -679,7 +679,8 @@ DESIGN_JS = r"""(() => {
       h += "</div>";
     }
     h += '</div><div class="foot">Drag a dot to change a margin (orange) or padding (green). Type a value; ↑ ↓ step it. ' +
-      "Double-click text to rewrite it. Drag the selected element to move it among its neighbours. Esc leaves; ⌘⇧D (Ctrl+Shift+D) turns the mode on and off, holding what the pointer is over as hovered.</div>";
+      "Double-click text to rewrite it. Drag the selected element to move it among its neighbours. Esc leaves. " +
+      "For a menu or card that opens on hover: Option-click the Design button, hover it open within 3 s, and the mode holds it open.</div>";
     ins.innerHTML = h;
     fields = {};
     for (const i of ins.querySelectorAll("input")) fields[i.dataset.p] = i;
@@ -993,7 +994,8 @@ DESIGN_JS = r"""(() => {
 
   // Always on, once the script is in a page: where the pointer is, and the key that turns the mode on and off with the
   // pointer where it is -- over a menu that opens on hover, which the Browser then holds as hovered (`chain`).
-  addEventListener("mousemove", (ev) => { if (ev.isTrusted) { lastX = ev.clientX; lastY = ev.clientY; } }, { capture: true, passive: true });
+  let lastAt = 0;                         // when the pointer last moved in this frame (`pointerAt`: the frame it is in)
+  addEventListener("mousemove", (ev) => { if (ev.isTrusted) { lastX = ev.clientX; lastY = ev.clientY; lastAt = Date.now(); } }, { capture: true, passive: true });
   addEventListener("keydown", (ev) => {
     if (!ev.isTrusted || !(ev.metaKey || ev.ctrlKey) || !ev.shiftKey || ev.altKey || ev.key.toLowerCase() !== "d") return;
     ev.preventDefault(); ev.stopImmediatePropagation();
@@ -1035,6 +1037,7 @@ DESIGN_JS = r"""(() => {
     },
     selOf: (n) => (n === selN ? sel : null),
     // the element the pointer is over and those it is in, innermost first: what a real hover is on
+    pointerAt: () => lastAt,
     chain() { const out = []; for (let e = lastX < 0 ? null : under(lastX, lastY); e && e.nodeType === 1; e = e.parentElement) out.push(e); return out; },
     pinned: () => (info && info.pins) || null,
     told: () => !!info,                     // (for its tests: the selection's rules told, a panel's button pressed, where

@@ -230,7 +230,7 @@ class DesignTest(DesignBase):
             self.b.design_send()
         self.assertEqual(len(self.b.state()["design"]["pending"]), 1)
         self.bs.tell_fn = lambda *a: self.told.append(a)
-        self.assertEqual(self.b.design_send(), {"on": False, "sent": 1, "pending": [], "selected": "div \"Second\""})
+        self.assertEqual(self.b.design_send(), {"on": False, "sent": 1, "in": 0, "pending": [], "selected": "div \"Second\""})
         key, text, channel, kind, fields = self.told[-1]
         self.assertEqual((channel, kind, fields), (None, browser.DESIGN_SENT, {"says": "1 design change to make in the page's source"}))
         self.assertIn("[d1] width: 300px → 50%, in the rule `.card` (styles 2 elements on the page;", text)
@@ -434,6 +434,68 @@ class DesignFramesTest(DesignBase):
         self.click(20, 20)
         self.assertTrue(self.until(lambda: (self.tab.design_sel or {}).get("main") is True))
         self.assertTrue(self.until(lambda: self.in_frame("other", "__agDesignUI.selOf(0) === null && !__agDesignUI.told()")))
+
+
+LIST = """<!doctype html><title>List</title><body style="margin:0;font:16px sans-serif">
+<div id="row" style="padding:12px">Folder</div>
+<script>
+row.addEventListener('mouseenter', () => parent.postMessage('show', '*'));
+row.addEventListener('mouseleave', () => setTimeout(() => parent.postMessage('hide', '*'), 150));
+</script>"""
+CARD = """<!doctype html><title>Card</title><body style="margin:0;font:14px sans-serif;background:#eee">
+<h3 id="title" style="margin:8px">Folder card</h3><p id="line" style="margin:8px">Three agents</p>"""
+
+
+@unittest.skipUnless(browser.available(), "no Chrome here")
+class DesignLaterTest(DesignBase):
+    """A delayed start: a hover card that opens only while its row in one iframe is hovered -- the card in another
+    iframe, placed by the page, as Galaxia's Sidebar does -- hovered open during the countdown, and held open once the
+    mode turns on."""
+
+    def setUp(self):
+        super().setUp()
+        self.b.set_design(False)
+        self.serve("list.html", LIST)
+        port = self.serve("card.html", CARD).split(":")[2].split("/")[0]
+        self.write("shell.html", f"""<!doctype html><title>Shell</title><body style="margin:0">
+<iframe id="list" src="http://127.0.0.1:{port}/list.html" style="border:0;width:300px;height:300px;position:absolute;left:0;top:0"></iframe>
+<iframe id="card" src="http://127.0.0.1:{port}/card.html" style="border:0;width:300px;height:400px;position:absolute;left:310px;top:0;display:none"></iframe>
+<script>addEventListener('message', (e) => {{ card.style.display = e.data === 'show' ? 'block' : 'none'; }});</script>""")
+        self.b.resize(900, 600, 1)
+        self.text("navigate", url=f"http://localhost:{port}/shell.html")
+        self.tab = self.b.tab()
+        self.assertTrue(self.until(lambda: len(self.tab.frames) == 2, wait=5), "the two frames not attached")
+
+    def move(self, x, y):
+        self.b.input([{"type": "mouse", "kind": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0}])
+
+    def card(self):
+        return self.js("getComputedStyle(card).display")
+
+    def test_what_is_hovered_when_it_turns_on_stays_open(self):
+        self.b.design_later(1.5)
+        self.assertGreater(self.b.state()["design"]["in"], 0)
+        self.assertFalse(self.b.designing)
+        self.assertTrue(self.until(lambda: len(self.tab.design_frames) == 3, wait=5), "the mode's script not in the frames")
+        self.move(400, 400)
+        self.move(40, 20)                                # the row hovered: its card opens
+        self.assertTrue(self.until(lambda: self.card() == "block"))
+        self.assertTrue(self.until(lambda: self.b.designing, wait=5), "the mode did not turn on")
+        self.assertEqual(self.b.state()["design"]["in"], 0)
+        self.move(600, 500)                              # the pointer gone from the row: the card stays
+        time.sleep(0.5)
+        self.assertEqual(self.card(), "block")
+        r = self.box("#card")
+        self.click(r["left"] + 40, r["top"] + 20)        # what is in the card selected, in the card's frame
+        self.assertTrue(self.until(lambda: "Folder card" in (self.tab.design_sel or {}).get("label", "")))
+        self.assertFalse(self.tab.design_sel["main"])
+
+    def test_a_second_call_calls_it_off(self):
+        self.b.design_later(1.0)
+        self.b.design_later()
+        self.assertEqual(self.b.state()["design"]["in"], 0)
+        time.sleep(1.5)
+        self.assertFalse(self.b.designing)
 
 
 if __name__ == "__main__":

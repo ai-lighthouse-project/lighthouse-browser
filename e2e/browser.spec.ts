@@ -633,6 +633,23 @@ test("design mode: its button turns it on, the changes not sent are listed under
   await expect.poll(() => asked).toEqual([{ action: "undo", id: "d2" }, { action: "send" }, { action: "reset" }, { on: false }]);
 });
 
+test("design mode in a moment: Option-click asks for it, the row counts down and Cancel calls it off", async ({ page }) => {
+  await browserActors(page);
+  const design = { on: false, sent: 0, in: 3, pending: [] };
+  await answer(page, "stream", (route) => route.fulfill(screen(events([{ actions: [], design }], "", 60000))));
+  const asked: object[] = [];
+  await answer(page, "design", async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: design });
+  });
+  await openOwn(page);
+  const row = panel(page).locator(".bw-design");
+  await expect(row).toHaveText(/Design mode in 3 s: hover what should stay open/);
+  await row.getByRole("button", { name: "Cancel" }).click();
+  await panel(page).getByRole("button", { name: /^Design mode/ }).click({ modifiers: ["Alt"] });
+  await expect.poll(() => asked).toEqual([{ action: "later" }, { action: "later" }]);
+});
+
 test("design mode off with nothing changed: no row under the page", async ({ page }) => {
   await browserActors(page);
   await answer(page, "stream", (route) =>

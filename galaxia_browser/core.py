@@ -196,6 +196,7 @@ DESIGN_PAGE_KEYS = ("id", "kind", "scope", "selector", "wraps", "mark", "path", 
 DESIGN_EVENTS = frozenset({"Runtime.bindingCalled", "CSS.styleSheetAdded", "CSS.styleSheetRemoved",
                            "Runtime.executionContextCreated", "Runtime.executionContextDestroyed",
                            "Runtime.executionContextsCleared"})   # what design mode hears of a tab's frames
+DESIGN_LATER = 3.0          # seconds a delayed start of design mode waits: the user hovers what is to stay open
 DESIGN_SENT = "design_sent"  # the kind of the [[messages]] that hands the agent the user's design changes: it wakes it
 ACTING_KEEP = 1.2           # seconds after the agent's action a change of the page is still taken as its doing
 SHOWN_KEEP = 10             # the agent's latest actions the view lists, as the user is told them (`Browser.shown`)
@@ -1593,6 +1594,7 @@ class Browser:
         self.designing = False                           # design mode on (`set_design`): in the tab shown
         self.design_changes: List[dict] = []             # what the user changed in it, oldest first: live in its page
         self.design_n = 0                                # ... until sent and taken off (`design_clear`), or undone
+        self.design_at = 0.0                             # when design mode turns on by itself (`design_later`): 0, none due
         self.held: Optional[str] = None                  # in the ag app, the page their input is held off (`_hold`)
         self.esc_sent: Tuple[str, bool] = ("", False)    # in the ag app, whose Esc is ag's, as last told it
         self.cues_on = ""                                # in the ag app, the tab whose page its marks were drawn in
@@ -2483,6 +2485,7 @@ class Browser:
                     "next": self.next, "playing": bool(self.playing), "halted": self.halt.is_set(),
                     "picking": self.picking,
                     "design": {"on": self.designing, "sent": sum(1 for c in self.design_changes if c["sent"]),
+                               "in": max(0, math.ceil(self.design_at - time.time())) if self.design_at else 0,
                                "selected": (tab.design_sel or {}).get("label", "") if tab else "",
                                "pending": [{"id": c["id"], "label": c["label"], "what": browser_design.what(c)}
                                            for c in self.design_changes if not c["sent"]]},
@@ -3845,6 +3848,61 @@ class Browser:
         for f in tab.design_frames.values():
             f["sent"] = ""
         tab.design_sent = ""
+
+    def design_later(self, seconds: float = DESIGN_LATER) -> dict:
+        """Design mode turned on in `seconds`, holding open whatever the pointer is over then -- for what opens only
+        while hovered (a menu, a hover card): the user starts it, hovers it open, and keeps the pointer there. The
+        mode's script goes into the page's frames now, to see where the pointer is meanwhile (`_design_due`). Again
+        while one is due: called off."""
+        cdp = self.live()
+        tab = self.tab()
+        with self.lock:
+            if self.design_at:
+                self.design_at = 0.0
+                due = False
+            else:
+                self.design_at = time.time() + max(0.5, min(float(seconds), 10.0))
+                due = True
+        if due:
+            if self.picking:
+                self.set_mode(None)
+            self._design_install(cdp, tab)
+            at = self.design_at
+            for left in range(1, int(math.ceil(at - time.time())) + 1):    # (the countdown said each second)
+                t = threading.Timer(max(0.0, at - time.time() - left), self._publish)
+                t.daemon = True
+                t.start()
+            t = threading.Timer(max(0.0, at - time.time()), lambda: self.chrome.later(lambda: self._design_due(tab, at)))
+            t.daemon = True
+            t.start()
+        self._publish()
+        return self.state()["design"]
+
+    def _design_due(self, tab: Tab, at: float) -> None:
+        """A delayed start's time (`design_later`), unless called off: the mode on, and what the pointer is over held as
+        hovered -- in the frame the pointer moved in last, whichever it is."""
+        with self.lock:
+            if self.design_at != at:
+                return
+            self.design_at = 0.0
+        cdp = self.chrome.conn
+        if cdp is None:
+            return
+        latest, where = 0, None
+        for f in self._design_frames_of(tab):
+            try:
+                got = cdp.call("Runtime.evaluate", {"expression": "__agDesignUI.pointerAt()", "contextId": f["ctx"],
+                                                    "returnByValue": True}, f["session"])
+                t = (got.get("result") or {}).get("value") or 0
+            except BrowserError:
+                continue
+            if isinstance(t, (int, float)) and t > latest:
+                latest, where = t, f
+        self.set_design(True)
+        if where is not None:
+            self._design_hold(cdp, tab, where)
+            self._design_resend(tab)
+        self._publish()
 
     def _design_toggle(self, tab: Tab, f: dict) -> None:
         """The mode turned on or off by its key, pressed in frame `f`, the pointer where it is: on, what it is over in

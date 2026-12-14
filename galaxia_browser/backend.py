@@ -38,7 +38,7 @@ Its panel's requests (its galaxia.request and galaxia.stream):
     POST input {events}, nav {url | action}, open {url}, resize {width, height, dpr}, hover {x, y}, mode {mode},
          unwatch {id} (a background wait or watch the agent set, `core.Browsers._away`, cancelled by the user: its
          agent told so, and woken),
-         pick {x, y | box}, unpick {id}, design {on | action: undo {id}, reset, send} (design mode: core.py's
+         pick {x, y | box}, unpick {id}, design {on | action: undo {id}, reset, send, later} (design mode: core.py's
          `Browser.set_design`), dialog {accept, text}, copy {cut}, choose {n, index, value}, find {q, back,
          again}, file {name, data}, chosen {n, ids}, drop {x, y, ids}, reveal {n}, tab {action, index | id, url, to, muted,
          step}, stop, watch {page, visible}, where {i}, download {action: reveal | cancel {n} | folder | seen | clear}
@@ -396,6 +396,8 @@ def setup(galaxia) -> "core.Browsers":
         action = _text(body, "action")
         if action == "undo":
             return b.design_undo(_text(body, "id"))
+        if action == "later":                            # on in a moment, what is hovered then held open
+            return b.design_later()
         if action == "reset":
             return b.design_reset()
         if action == "send":
