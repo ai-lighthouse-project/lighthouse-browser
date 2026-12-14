@@ -29,6 +29,7 @@ After you change something through another tool, open or reload its page in the 
 - A download's end is told you as a message from the Browser, yours or the user's: where it was saved once it finished, or that it was canceled or failed. The user sees every download in the browser's bar.
 - To keep a page as a file, `save` it (html: one file with its styles and images), not a script copying its HTML out.
 - Some sites sign the user out, or block them, when many inner pages are opened by address in quick succession (Microsoft CMT does): there, go through the site's own links, or space the visits out, and read several items' data from one page where it can.
+- The user can change how a page looks by hand, in the Browser's design mode: drag an element's margins and padding, type its sizes, font and colors (also as it looks hovered, focused or pressed), rewrite its text, drag it to another place among its neighbours. The changes are only drawn over the page; when they send them, you get a message listing each -- the element, the CSS rule it is made in and where that rule is from as far as the page tells, the value before and after, a picture -- and are asked to make them in the page's source. Edit the project's files the way it styles things (its own CSS, utility classes, a component's props); a change in a rule changes every element that rule styles. Then call `design` with action "clear", so the page shows what its source gives, reload it if it does not update itself, and compare with the pictures. `design` alone lists the changes again.
 
 ## Where there is no element
 
@@ -82,6 +83,7 @@ In a galaxia_exec program, `b = galaxia.app("browser")` gives each tool as a fun
 - reload(expect, wait=)
 - tabs(action=, index=, url=, expect=, wait=)
 - screenshot(ref=, full=, region=, scale=)
+- design(action=)
 - console(clear=)
 - network(url=, type=, failed=, limit=, tab=, request=, body=, whole=)
 - save(format=, name=, tab=)

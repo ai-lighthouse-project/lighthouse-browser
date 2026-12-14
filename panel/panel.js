@@ -34,6 +34,7 @@
     reload: "M13.25 8a5.25 5.25 0 1 1-1.54-3.71M13.25 2.5v3h-3",
     plus: "M8 3.25v9.5M3.25 8h9.5",
     pointer: "M3.25 2.25l9.5 4.6-4.05 1.35-1.7 4.3z",
+    design: "M2.5 13.5l.6-3 7.4-7.4a1.4 1.4 0 0 1 2 0l.4.4a1.4 1.4 0 0 1 0 2l-7.4 7.4zM9.5 4.1l2.4 2.4",
     area: "M2.5 5V2.5H5M11 2.5h2.5V5M13.5 11v2.5H11M5 13.5H2.5V11M7 2.5h2M7 13.5h2M2.5 7v2M13.5 7v2",
     chevron: "M6 3.5 10.5 8 6 12.5",
     more: "M8 3.5h.01M8 8h.01M8 12.5h.01",
@@ -120,13 +121,16 @@
   b.addr.addEventListener("blur", () => bwAddr(b, b.addr.value));   // what was typed kept, as in Chrome, until the page moves on
   b.pickBtn = btn(ICONS.pointer, "Pick an element to show the agent (Esc to cancel)", () => bwMode(b, bwModeOn(b) === "pick" ? null : "pick"), { "aria-pressed": "false" });
   b.areaBtn = btn(ICONS.area, "Pick an area by dragging over the page (Esc to cancel)", () => bwMode(b, bwModeOn(b) === "area" ? null : "area"), { "aria-pressed": "false" });
+  // design mode (the backend's design.py): the page's look changed by hand, in the page itself, where it is all drawn
+  b.designBtn = btn(ICONS.design, "Design mode: change the page's spacing, sizes, text and colors by hand, then send the changes to the agent (Esc to leave)",
+    () => { if (bwModeOn(b)) bwMode(b, null); post("design", { on: !b.state?.design?.on }).catch(bwSay(b)); }, { "aria-pressed": "false" });
   b.moreBtn = btn(ICONS.more, "More", () => moreMenu(), { "aria-haspopup": "menu" });
   b.dlBtn = bwDownloadsButton(b);
   b.mine = el("span", { class: "mine", hidden: "", text: "Your Chrome",
     title: "Runs in your own Chrome, with your logins and history. The tab is hidden from Chrome's tab strip." });
   b.find = bwFindBar(b);
   b.loadLine = el("div", { class: "bw-load", "aria-hidden": "true" }, el("div"));
-  b.bar = el("div", { class: "bw-bar" }, b.back, b.fwd, b.reload, form, b.find, b.mine, b.pickBtn, b.areaBtn, el("span", { class: "sep" }),
+  b.bar = el("div", { class: "bw-bar" }, b.back, b.fwd, b.reload, form, b.find, b.mine, b.pickBtn, b.areaBtn, b.designBtn, el("span", { class: "sep" }),
     b.dlBtn, b.moreBtn, b.loadLine);
   b.tabList = el("div", { class: "list", role: "tablist", "aria-label": "Tabs" });
   b.tabs = el("div", { class: "bw-tabs" }, b.tabList, b.newTab);
@@ -151,11 +155,12 @@
     b.scrollCue = el("div", { class: "scroll-cue", hidden: "", "aria-hidden": "true" }),
     b.dragBox, b.hint, b.tip, b.dialog, b.chooser, b.cover);
   b.picks = el("div", { class: "bw-picks", "aria-label": "Picked in the browser", hidden: "" });
+  b.design = el("div", { class: "bw-design", "aria-label": "Design changes", hidden: "" });
   b.waits = el("div", { class: "bw-waits", role: "status", "aria-label": "What the agent waits for you to do", hidden: "" });
   b.asks = el("div", { class: "bw-asks", role: "alert", "aria-label": "Sites agents ask to use", hidden: "" });
   b.feed = bwFeed(b);
   b.host = document.getElementById("app");
-  b.host.append(b.tabs, b.bar, b.asks, b.waits, b.stage, b.picks, b.feed.root, sayEl);
+  b.host.append(b.tabs, b.bar, b.asks, b.waits, b.stage, b.picks, b.design, b.feed.root, sayEl);
   bwTabDrag(b);
   document.addEventListener("keydown", (ev) => {     // the Browser's keys while the panel has them, not the page
     if (!ev.defaultPrevented && !ev.target.closest?.(".bw-sheet") && bwKey(b, ev)) ev.preventDefault();
@@ -417,6 +422,7 @@
     if (!b.cover.hidden) b.cover.replaceChildren(...[el("div", { text: st.allow ? "Waiting for Chrome. Click Allow in its “Allow remote debugging?” dialog."
       : err ? "The browser did not open." : "Opening the browser…" }), err ? el("div", { class: "err", text: err }) : null].filter(Boolean));
     bwPicks(b);
+    bwDesign(b);
     bwWaits(b);
     bwAsks(b);
     bwUiDraw(b);
@@ -1357,6 +1363,28 @@
     b.picks.replaceChildren(el("span", { class: "lbl", text: "Picked:" }), ...picks.map((p) => el("span", { class: "pk", title: `${p.id}: ${p.label}\nSent to the agent. Refer to it as ${p.id} in your message.` },
       el("span", { class: "id", text: p.id }), el("span", { class: "nm", text: p.label }),
       el("button", { type: "button", "aria-label": `Remove ${p.id}`, text: "×", onclick: () => post("unpick", { id: p.id }).catch(bwSay(b)) }))));
+  }
+
+  // Design mode's row, under the page: the changes the user made by hand and has not sent yet -- each undone by its
+  // x -- sent to the agent, to make in the page's source, or all undone. Those sent stay drawn over the page until the
+  // agent takes them off.
+  function bwDesign(b) {
+    const d = (b.state && b.state.design) || { on: false, pending: [], sent: 0 };
+    b.designBtn.setAttribute("aria-pressed", String(!!d.on));
+    const sig = signature([d.on, d.sent, d.pending.map((c) => [c.id, c.label, c.what])]);
+    if (b.design.dataset.sig === sig) return;
+    b.design.dataset.sig = sig;
+    b.design.hidden = !d.on && !d.pending.length && !d.sent;
+    const act = (action, more) => () => post("design", { action, ...more }).catch(bwSay(b));
+    const n = d.pending.length;
+    b.design.replaceChildren(
+      el("span", { class: "lbl", text: n ? "Design changes:" : d.sent ? `${d.sent} sent to the agent, still shown on the page` : "Design mode: click an element on the page to change it" }),
+      ...d.pending.map((c) => el("span", { class: "pk", title: `${c.label}\n${c.what}` },
+        el("span", { class: "nm", text: c.what }),
+        el("button", { type: "button", "aria-label": `Undo ${c.what}`, title: "Undo this change", text: "×", onclick: act("undo", { id: c.id }) }))),
+      ...(n ? [el("span", { class: "grow" }),
+        el("button", { type: "button", class: "go", text: "Send to agent", title: "Ask the agent to make these changes in the page's source", onclick: act("send") }),
+        el("button", { type: "button", class: "quiet", text: "Undo all", onclick: act("reset") })] : []));
   }
 
   // ---------------------------------------------------------------- its downloads: the bar's button, and its list

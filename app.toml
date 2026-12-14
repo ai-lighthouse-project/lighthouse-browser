@@ -74,6 +74,14 @@ shape = "notice"
 line = "{what}"
 wakes = true
 
+# What the user changed by hand in design mode (galaxia_browser/design.py), sent to the Browser's agents to make in the
+# page's source: it starts their next turn.
+[[messages]]
+kind = "design_sent"
+shape = "notice"
+line = "{says}"
+wakes = true
+
 [[events]]
 name = "browser.pending_notification"
 description = "A Browser wait or watch scheduled for an agent, or removed after it finishes or is cancelled."

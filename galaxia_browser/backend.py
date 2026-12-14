@@ -38,7 +38,8 @@ Its panel's requests (its galaxia.request and galaxia.stream):
     POST input {events}, nav {url | action}, open {url}, resize {width, height, dpr}, hover {x, y}, mode {mode},
          unwatch {id} (a background wait or watch the agent set, `core.Browsers._away`, cancelled by the user: its
          agent told so, and woken),
-         pick {x, y | box}, unpick {id}, dialog {accept, text}, copy {cut}, choose {n, index, value}, find {q, back,
+         pick {x, y | box}, unpick {id}, design {on | action: undo {id}, reset, send} (design mode: core.py's
+         `Browser.set_design`), dialog {accept, text}, copy {cut}, choose {n, index, value}, find {q, back,
          again}, file {name, data}, chosen {n, ids}, drop {x, y, ids}, reveal {n}, tab {action, index | id, url, to, muted,
          step}, stop, watch {page, visible}, where {i}, download {action: reveal | cancel {n} | folder | seen | clear}
          (the bar's list of its downloads: core.py's `Browser.download_begun`), site {n, answer: hour | always | deny}
@@ -104,14 +105,20 @@ def setup(galaxia) -> "core.Browsers":
     acted: Dict[Tuple[str, str], int] = {}           # ... the row of its message last acted on
 
     def tell(key: str, text: str, channel: Optional[str] = None, kind: Optional[str] = None,
-             fields: Optional[dict] = None) -> None:
+             fields: Optional[dict] = None) -> Optional[bool]:
         here = heres.get(key)
         if kind is not None and channel:
             if here is None:                             # (a watch set before this process started: its instance bound)
                 here = galaxia.at(key)
             noted(here, text, channel, kind, fields or {})
+        elif kind is not None:                           # the user's design changes (core.DESIGN_SENT): to every agent
+            channels = list(here.agents.attached()) if here is not None else []   # attached to the Browser -- False: none
+            for attached in channels:
+                noted(here, text, attached, kind, fields or {})
+            return bool(channels)
         elif here is not None:
             told(here, text)
+        return None
 
     def open_agent(key: str, channel: str) -> Optional[bool]:
         """Whether the agent `channel` is open (agents.state): False, the user closed it, or it is gone; None, not
@@ -382,6 +389,18 @@ def setup(galaxia) -> "core.Browsers":
     def mode(here, body):
         browser(here).set_mode(body.get("mode") if isinstance(body.get("mode"), str) else None)
         return {}
+
+    @route("POST", "design")
+    def design(here, body):                              # design mode (design.py): on or off, and its changes
+        b = browser(here)
+        action = _text(body, "action")
+        if action == "undo":
+            return b.design_undo(_text(body, "id"))
+        if action == "reset":
+            return b.design_reset()
+        if action == "send":
+            return b.design_send()
+        return b.set_design(body.get("on") is True)
 
     @route("POST", "pick")
     def pick(here, body):

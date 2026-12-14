@@ -835,6 +835,23 @@
   "handled_by": "backend"
  },
  {
+  "name": "design",
+  "description": "The changes the user made to a page's look by hand, in the Browser's design mode: each with its element, the CSS rule it is made in and where that rule is from, the value before and after. They are only drawn over the page -- its source is unchanged -- and are sent to you to make in the source. `action` \"clear\": those sent to you taken off the page, so it shows what its source gives -- call it once you have edited the source, before you look at the result.",
+  "input_schema": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "list",
+      "clear"
+     ]
+    }
+   }
+  },
+  "handled_by": "backend"
+ },
+ {
   "name": "console",
   "description": "The page's console: its messages, errors and failed loads, latest last; `clear`: then forgotten.",
   "input_schema": {

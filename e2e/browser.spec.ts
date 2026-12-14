@@ -602,6 +602,47 @@ test("what the agent waits for the user to do, or the page to show, is said unde
   await expect.poll(() => asked).toEqual(["w2", "w3"]);
 });
 
+test("design mode: its button turns it on, the changes not sent are listed under the page, undone by their x or sent to the agent", async ({
+  page,
+}) => {
+  await browserActors(page);
+  const design = {
+    on: true,
+    sent: 0,
+    pending: [
+      { id: "d1", label: 'button "Pay"', what: "padding-left: 12px → 30px" },
+      { id: "d2", label: 'heading "Checkout"', what: 'text → "Check out"' },
+    ],
+  };
+  await answer(page, "stream", (route) => route.fulfill(screen(events([{ actions: [], design }], "", 60000))));
+  const asked: object[] = [];
+  await answer(page, "design", async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: design });
+  });
+  await openOwn(page);
+  const button = panel(page).getByRole("button", { name: /^Design mode/ });
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  const row = panel(page).locator(".bw-design");
+  await expect(row.locator(".pk")).toHaveCount(2);
+  await expect(row.locator(".pk").nth(0)).toHaveText(/padding-left: 12px → 30px/);
+  await row.getByRole("button", { name: 'Undo text → "Check out"' }).click();
+  await row.getByRole("button", { name: "Send to agent" }).click();
+  await row.getByRole("button", { name: "Undo all" }).click();
+  await button.click(); // on: turned off
+  await expect.poll(() => asked).toEqual([{ action: "undo", id: "d2" }, { action: "send" }, { action: "reset" }, { on: false }]);
+});
+
+test("design mode off with nothing changed: no row under the page", async ({ page }) => {
+  await browserActors(page);
+  await answer(page, "stream", (route) =>
+    route.fulfill(screen(events([{ actions: [], design: { on: false, sent: 0, pending: [] } }], "", 60000))),
+  );
+  await openOwn(page);
+  await expect(panel(page).getByRole("button", { name: /^Design mode/ })).toHaveAttribute("aria-pressed", "false");
+  await expect(panel(page).locator(".bw-design")).toBeHidden();
+});
+
 test("with no watch set, nothing is said under the bar", async ({ page }) => {
   await browserActors(page);
   await answer(page, "stream", (route) => route.fulfill(screen(events([{ actions: [] }], ""))));
