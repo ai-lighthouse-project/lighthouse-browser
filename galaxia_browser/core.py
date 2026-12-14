@@ -2477,6 +2477,7 @@ class Browser:
                     "next": self.next, "playing": bool(self.playing), "halted": self.halt.is_set(),
                     "picking": self.picking,
                     "design": {"on": self.designing, "sent": sum(1 for c in self.design_changes if c["sent"]),
+                               "selected": (tab.design_sel or {}).get("label", "") if tab else "",
                                "pending": [{"id": c["id"], "label": c["label"], "what": browser_design.what(c)}
                                            for c in self.design_changes if not c["sent"]]},
                     "reading": self.doing if self.doing_tool in READS else "",
@@ -3804,7 +3805,9 @@ class Browser:
         (CSS.enable: where a rule is from). Once per session."""
         if tab.unloaded:
             return
-        for s in [tab.session, *list(tab.frames.values())]:
+        if cdp.mode == "app" and tab.session not in tab.design_in:   # the ag app: its frames of other sites passed
+            cdp.notify("App.frames", {"targetId": tab.target, "on": True})   # through as sessions of their own, from
+        for s in [tab.session, *list(tab.frames.values())]:            # now on (frontend/desktop/DESIGN.md)
             if s in tab.design_in:
                 continue
             tab.design_in.add(s)

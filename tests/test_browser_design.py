@@ -230,7 +230,7 @@ class DesignTest(DesignBase):
             self.b.design_send()
         self.assertEqual(len(self.b.state()["design"]["pending"]), 1)
         self.bs.tell_fn = lambda *a: self.told.append(a)
-        self.assertEqual(self.b.design_send(), {"on": False, "sent": 1, "pending": []})
+        self.assertEqual(self.b.design_send(), {"on": False, "sent": 1, "pending": [], "selected": "div \"Second\""})
         key, text, channel, kind, fields = self.told[-1]
         self.assertEqual((channel, kind, fields), (None, browser.DESIGN_SENT, {"says": "1 design change to make in the page's source"}))
         self.assertIn("[d1] width: 300px → 50%, in the rule `.card` (styles 2 elements on the page;", text)
