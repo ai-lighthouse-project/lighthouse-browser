@@ -1328,6 +1328,7 @@ class Tab:
         self.design_pins: Dict[Tuple[str, int], List[str]] = {}   # the states held on its elements (`_design_force`):
                                                         # by session and node
         self.design_docs: set = set()                   # the sessions whose document was asked of Chrome
+        self.frames_through = False                     # in the ag app: its frames passed through (`_frames_through`)
         self.windowed = False                           # a popup window a page opened (`popup_window`): no video for it
         self.visited = ""                               # the page last kept as opened in it (`Browser._visited`)
         # what a browser's tab strip and bar show of it (`Browser._look`): its site's icon, whether it can go back or
@@ -1588,6 +1589,7 @@ class Browser:
         self.playing = 0                                 # its `steps` calls under way
         self.halt = threading.Event()                    # set: the user stopped it (Esc), until their next message
         self.picking: Optional[str] = None               # in the ag app, the user's Pick or Area under way (`set_mode`)
+        self.hover_session: Optional[str] = None         # the session whose element Pick's outline is on (`hover`)
         self.designing = False                           # design mode on (`set_design`): in the tab shown
         self.design_changes: List[dict] = []             # what the user changed in it, oldest first: live in its page
         self.design_n = 0                                # ... until sent and taken off (`design_clear`), or undone
@@ -1735,6 +1737,7 @@ class Browser:
         self._size(cdp, tab)
         tab.design_in, tab.design_ctx, tab.design_sent, tab.design_sel = set(), None, "", None
         tab.sheets, tab.maps, tab.design_pins, tab.design_frames, tab.design_docs = {}, {}, {}, {}, set()
+        tab.frames_through = False
 
     def _go(self, cdp: Cdp, tab: Tab, url: str, by_user: bool = True, sent: Optional[Callable[[], None]] = None) -> dict:
         """The tab taken to `url`: Page.navigate's answer, given once the site answers (or the navigation is cut short:
@@ -1922,7 +1925,7 @@ class Browser:
                 tab.tip = tab.popup = tab.chooser = None
                 tab.ui_ctx = tab.cue_ctx = tab.design_ctx = None
                 tab.design_in, tab.design_sent, tab.design_sel = set(), "", None
-                tab.design_frames, tab.design_docs, tab.design_pins = {}, set(), {}
+                tab.design_frames, tab.design_docs, tab.design_pins, tab.frames_through = {}, set(), {}, False
                 tab.cues_sent, tab.cast, tab.back, tab.fwd = "", None, False, False
                 if self.casting == session:
                     self.casting = None
@@ -1992,11 +1995,14 @@ class Browser:
             return self._target_event(method, params)
         tab = self._tab_of(session=session)
         if tab is None:
-            if method in DESIGN_EVENTS and session:      # design mode in a frame of another site (`_design_event`)
-                with self.lock:
+            if (method in DESIGN_EVENTS or method == "Overlay.inspectNodeRequested") and session:   # in a frame of
+                with self.lock:                                                                      # another site
                     tab = next((t for t in self.tabs if session in t.frames.values()), None)
-                if tab is not None:
-                    self._design_event(tab, method, params, session)
+                if tab is not None and method == "Overlay.inspectNodeRequested":   # the user's Pick, clicked there
+                    node = params.get("backendNodeId")
+                    self.chrome.later(lambda: self._picked(node=node, session=session))
+                elif tab is not None:
+                    self._design_event(tab, method, params, session)   # design mode there (`_design_event`)
             return
         if method in DESIGN_EVENTS:
             self._design_event(tab, method, params, session)
@@ -2073,7 +2079,7 @@ class Browser:
             tab.ui_ctx = tab.cue_ctx = None
         elif method == "Overlay.inspectNodeRequested":   # the user's Pick, clicked (`set_mode`)
             node = params.get("backendNodeId")
-            self.chrome.later(lambda: self._picked(node=node))
+            self.chrome.later(lambda: self._picked(node=node, session=session))
         elif method == "Page.fileChooserOpened":
             self.chrome.later(lambda: self._chooser(tab, params))
         elif method == "Runtime.consoleAPICalled":
@@ -3386,25 +3392,81 @@ class Browser:
     # -- what the user points at
 
     def hover(self, x: Optional[float], y: Optional[float]) -> None:
-        """The element under (x, y) outlined, as DevTools' picker does; none: the outline gone."""
+        """The element under (x, y) outlined, as DevTools' picker does -- in whichever frame it is (`_deepest`); none:
+        the outline gone."""
         cdp = self.chrome.cdp()
         tab = self.tab()
+        was = self.hover_session
         if x is None or y is None:
+            self.hover_session = None
+            for s in {tab.session, was} - {None}:
+                _quietly(lambda s=s: cdp.call("Overlay.hideHighlight", {}, s))
+            return
+        got = self._deepest(cdp, tab, x, y)
+        if got is None:
+            return
+        where, node = got
+        if was is not None and was != where.session:
+            _quietly(lambda: cdp.call("Overlay.hideHighlight", {}, was))
+        self.hover_session = where.session
+        self._overlay(cdp, where.session, "Overlay.highlightNode", {"backendNodeId": node, "highlightConfig": HIGHLIGHT})
+
+    @staticmethod
+    def _overlay(cdp: Cdp, session: str, method: str, params: dict) -> None:
+        """An Overlay call in `session`: a frame of another site's has the domain turned on first, the first time."""
+        try:
+            cdp.call(method, params, session)
+        except CdpError:
             try:
-                cdp.call("Overlay.hideHighlight", {}, tab.session)
+                cdp.call("Overlay.enable", {}, session)
+                cdp.call(method, params, session)
             except CdpError:
                 pass
-            return
+
+    def _deepest(self, cdp: Cdp, tab: Tab, x: float, y: float) -> Optional[Tuple[Any, int]]:
+        """The element at the page's point (x, y), in whichever frame it is: (the tab, or the frame of another site it
+        is in, as the tools act on it: FrameTab; its node there). Chrome finds it through frames of the page's own
+        site; a frame of another site (its own process) is only its iframe element there, so the point is looked up
+        again in that frame, moved by where the frame is (`offset`) -- and the iframe kept as the frame's owner."""
         node = self._node_at(cdp, tab, x, y)
-        if node is None:
-            return
+        where: Any = tab
+        for _ in range(FRAMES_DEEP):
+            if node is None:
+                return None
+            try:
+                d = cdp.call("DOM.describeNode", {"backendNodeId": node}, where.session)["node"]
+            except CdpError:
+                break
+            fid = str(d.get("frameId") or "") if d.get("localName") in ("iframe", "frame") else ""
+            if not fid or fid not in tab.frames:
+                break
+            with self.lock:
+                self.frame_owner[fid] = (where.target, node)
+            ft = self.frame_tab(fid)
+            if ft is None:
+                break
+            fx, fy = self.offset(cdp, ft)
+            inner = self._node_at(cdp, ft, x - fx, y - fy)
+            if inner is None:
+                break
+            where, node = ft, inner
+        return (where, node) if node is not None else None
+
+    def _page_box(self, cdp: Cdp, where: Any, node: int) -> Optional[List[float]]:
+        """An element's box on the page as shown, in whichever frame it is: [x, y, w, h]."""
         try:
-            cdp.call("Overlay.highlightNode", {"backendNodeId": node, "highlightConfig": HIGHLIGHT}, tab.session)
+            quads = cdp.call("DOM.getContentQuads", {"backendNodeId": node}, where.session).get("quads") or []
         except CdpError:
-            pass
+            return None
+        if not quads:
+            return None
+        xs = [v for q in quads for v in q[0::2]]
+        ys = [v for q in quads for v in q[1::2]]
+        ox, oy = self.offset(cdp, where) if isinstance(where, FrameTab) else (0.0, 0.0)
+        return [min(xs) + ox, min(ys) + oy, max(xs) - min(xs), max(ys) - min(ys)]
 
     def pick(self, x: Optional[float] = None, y: Optional[float] = None, box: Optional[list] = None,
-             node: Optional[int] = None) -> dict:
+             node: Optional[int] = None, session: Optional[str] = None) -> dict:
         cdp = self.live()
         tab = self.tab()
         self.chrome.touch()
@@ -3420,20 +3482,28 @@ class Browser:
             pick = {"kind": "area", "box": [round(bx), round(by), round(bw), round(bh)], "text": text, "image": image,
                     "label": f"an area {round(bw)}×{round(bh)}", "url": tab.url}
         else:
-            if node is None:                             # (the ag app's Pick: the node Chrome's inspector chose)
-                node = self._node_at(cdp, tab, float(x or 0), float(y or 0))
+            where: Any = tab                             # the tab, or the frame of another site the element is in
+            if node is None:
+                got_at = self._deepest(cdp, tab, float(x or 0), float(y or 0))
+                where, node = got_at if got_at is not None else (tab, None)
+            elif session and session != tab.session:     # (the ag app's Pick in a frame of another site: its inspector's)
+                fid = next((t for t, s in tab.frames.items() if s == session), "")
+                where = self.frame_tab(fid) if fid else None
+                if where is None:
+                    raise BrowserError("the frame picked in is gone")
             if node is None:
                 raise BrowserError("nothing there to pick")
-            obj = cdp.call("DOM.resolveNode", {"backendNodeId": node}, tab.session)["object"]["objectId"]
+            obj = cdp.call("DOM.resolveNode", {"backendNodeId": node}, where.session)["object"]["objectId"]
             # the element meant: the nearest one a person would name (a button, not the text inside it)
             got = cdp.call("Runtime.callFunctionOn", {"objectId": obj, "functionDeclaration": f"function () {{ return ({MEANT_JS})(this); }}"},
-                           tab.session)
+                           where.session)
             meant = (got.get("result") or {}).get("objectId") or obj
-            node = cdp.call("DOM.describeNode", {"objectId": meant}, tab.session)["node"]["backendNodeId"]
+            node = cdp.call("DOM.describeNode", {"objectId": meant}, where.session)["node"]["backendNodeId"]
             info = cdp.call("Runtime.callFunctionOn", {"objectId": meant, "returnByValue": True,
                                                        "functionDeclaration": f"function () {{ return ({PICK_JS})(this, {MAX_HTML}); }}"},
-                            tab.session)["result"]["value"]
-            role, name = self._ax(cdp, tab, node)
+                            where.session)["result"]["value"]
+            role, name = self._ax(cdp, where, node)
+            info["box"] = [round(v) for v in (self._page_box(cdp, where, node) or info["box"])]   # (on the page, as shown)
             x0, y0, w, h = info["box"]
             image = None
             if w > 0 and h > 0:
@@ -3444,11 +3514,9 @@ class Browser:
                     pass
             label = _named(role or info["tag"], name or info.get("text", "")[:80])
             pick = {"kind": "element", **info, "role": role, "name": name, "image": image, "label": label,
-                    "target": tab.target, "node": node, "url": tab.url}
-            try:
-                cdp.call("Overlay.hideHighlight", {}, tab.session)
-            except CdpError:
-                pass
+                    "target": where.target, "node": node, "url": tab.url}
+            for s in {tab.session, where.session}:
+                _quietly(lambda s=s: cdp.call("Overlay.hideHighlight", {}, s))
         with self.lock:
             self.pick_n += 1
             pick["id"] = f"p{self.pick_n}"
@@ -3591,18 +3659,22 @@ class Browser:
             self.picking = mode
             if mode:                                     # (one at a time: a Pick or Area ends design mode)
                 self.designing = False
-        try:
-            cdp.call("Overlay.setInspectMode", {"mode": "searchForNode" if mode == "pick" else "none",
-                                                "highlightConfig": HIGHLIGHT}, tab.session)
-        except CdpError:
-            pass
+        if mode == "pick":
+            self._frames_through(cdp, tab)                # (the ag app: its frames of other sites reached too)
+        inspect = {"mode": "searchForNode" if mode == "pick" else "none", "highlightConfig": HIGHLIGHT}
+        for s in [tab.session, *list(tab.frames.values())]:   # Chrome's inspector in each frame: a frame of another
+            if s != tab.session and mode:                      # site has its own (its DOM and Overlay on first)
+                for m in ("DOM.enable", "Overlay.enable"):
+                    _quietly(lambda s=s, m=m: cdp.call(m, {}, s))
+            self._overlay(cdp, s, "Overlay.setInspectMode", inspect)
         self._publish()
 
-    def _picked(self, node: Optional[int] = None, box: Optional[list] = None) -> None:
-        """The user's Pick or Area done: the pick made (`pick`), the mode ended either way."""
+    def _picked(self, node: Optional[int] = None, box: Optional[list] = None, session: Optional[str] = None) -> None:
+        """The user's Pick or Area done: the pick made (`pick`) -- in the frame whose inspector it was (`session`) --
+        the mode ended either way."""
         try:
             if node is not None:
-                self.pick(node=int(node))
+                self.pick(node=int(node), session=session)
             elif box is not None:
                 self.pick(box=box)
         except BrowserError:
@@ -3805,9 +3877,8 @@ class Browser:
         (CSS.enable: where a rule is from). Once per session."""
         if tab.unloaded:
             return
-        if cdp.mode == "app" and tab.session not in tab.design_in:   # the ag app: its frames of other sites passed
-            cdp.notify("App.frames", {"targetId": tab.target, "on": True})   # through as sessions of their own, from
-        for s in [tab.session, *list(tab.frames.values())]:            # now on (frontend/desktop/DESIGN.md)
+        self._frames_through(cdp, tab)
+        for s in [tab.session, *list(tab.frames.values())]:
             if s in tab.design_in:
                 continue
             tab.design_in.add(s)
@@ -3824,6 +3895,15 @@ class Browser:
                 except CdpError:
                     if method not in ("DOM.enable", "Runtime.enable"):
                         tab.design_in.discard(s)
+
+    @staticmethod
+    def _frames_through(cdp: Cdp, tab: Tab) -> None:
+        """In the ag app, its page's frames of other sites passed through as sessions of their own from now on, for
+        the tools that reach inside them -- design mode, Pick -- asked of the app once per page (frontend/desktop/
+        DESIGN.md: `App.frames`). Elsewhere they are already."""
+        if cdp.mode == "app" and not tab.frames_through:
+            tab.frames_through = True
+            cdp.notify("App.frames", {"targetId": tab.target, "on": True})
 
     def _design_live(self, tab: Tab, fkey: Optional[str]) -> List[dict]:
         """The changes drawn in one of `tab`'s frames (`_design_fkey`): those made in it, in the tab."""
