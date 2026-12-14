@@ -443,13 +443,14 @@ row.addEventListener('mouseenter', () => parent.postMessage('show', '*'));
 row.addEventListener('mouseleave', () => setTimeout(() => parent.postMessage('hide', '*'), 150));
 </script>"""
 CARD = """<!doctype html><title>Card</title><body style="margin:0;font:14px sans-serif;background:#eee">
-<h3 id="title" style="margin:8px">Folder card</h3><p id="line" style="margin:8px">Three agents</p>"""
+<h3 id="title" style="margin:8px">Folder card</h3><div id="rows" style="height:120px;overflow:auto">""" + \
+    "".join(f'<p style="margin:8px">Agent {i}</p>' for i in range(30)) + "</div>"
 
 
 @unittest.skipUnless(browser.available(), "no Chrome here")
 class DesignLaterTest(DesignBase):
     """A delayed start: a hover card that opens only while its row in one iframe is hovered -- the card in another
-    iframe, placed by the page, as Galaxia's Sidebar does -- hovered open during the countdown, and held open once the
+    iframe, placed by the page over a third (an app's pane), as Galaxia's Sidebar does -- hovered open during the countdown, and held open once the
     mode turns on."""
 
     def setUp(self):
@@ -459,12 +460,13 @@ class DesignLaterTest(DesignBase):
         port = self.serve("card.html", CARD).split(":")[2].split("/")[0]
         self.write("shell.html", f"""<!doctype html><title>Shell</title><body style="margin:0">
 <iframe id="list" src="http://127.0.0.1:{port}/list.html" style="border:0;width:300px;height:300px;position:absolute;left:0;top:0"></iframe>
-<iframe id="card" src="http://127.0.0.1:{port}/card.html" style="border:0;width:300px;height:400px;position:absolute;left:310px;top:0;display:none"></iframe>
+<iframe id="pane" src="http://127.0.0.1:{port}/list.html" style="border:0;width:500px;height:500px;position:absolute;left:310px;top:0"></iframe>
+<iframe id="card" src="http://127.0.0.1:{port}/card.html" style="border:0;width:300px;height:400px;position:absolute;left:330px;top:20px;display:none"></iframe>
 <script>addEventListener('message', (e) => {{ card.style.display = e.data === 'show' ? 'block' : 'none'; }});</script>""")
         self.b.resize(900, 600, 1)
         self.text("navigate", url=f"http://localhost:{port}/shell.html")
         self.tab = self.b.tab()
-        self.assertTrue(self.until(lambda: len(self.tab.frames) == 2, wait=5), "the two frames not attached")
+        self.assertTrue(self.until(lambda: len(self.tab.frames) == 3, wait=5), "the three frames not attached")
 
     def move(self, x, y):
         self.b.input([{"type": "mouse", "kind": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0}])
@@ -476,7 +478,7 @@ class DesignLaterTest(DesignBase):
         self.b.design_later(1.5)
         self.assertGreater(self.b.state()["design"]["in"], 0)
         self.assertFalse(self.b.designing)
-        self.assertTrue(self.until(lambda: len(self.tab.design_frames) == 3, wait=5), "the mode's script not in the frames")
+        self.assertTrue(self.until(lambda: len(self.tab.design_frames) == 4, wait=5), "the mode's script not in the frames")
         self.move(400, 400)
         self.move(40, 20)                                # the row hovered: its card opens
         self.assertTrue(self.until(lambda: self.card() == "block"))
@@ -488,7 +490,12 @@ class DesignLaterTest(DesignBase):
         r = self.box("#card")
         self.click(r["left"] + 40, r["top"] + 20)        # what is in the card selected, in the card's frame
         self.assertTrue(self.until(lambda: "Folder card" in (self.tab.design_sel or {}).get("label", "")))
-        self.assertFalse(self.tab.design_sel["main"])
+        self.assertFalse(self.tab.design_sel["main"])     # (the card's, over the pane: not the page's iframe element)
+        f = next(f for f in self.tab.design_frames.values() if f["url"].endswith("card.html"))
+        rows = lambda: self.bs.chrome.cdp().call("Runtime.evaluate", {"expression": "document.getElementById('rows').scrollTop",
+                                                                    "contextId": f["ctx"], "returnByValue": True}, f["session"])["result"]["value"]
+        self.b.input([{"type": "mouse", "kind": "mouseWheel", "x": r["left"] + 60, "y": r["top"] + 90, "deltaX": 0, "deltaY": 200}])
+        self.assertTrue(self.until(lambda: rows() > 0), "the card's list not scrolled")
 
     def test_a_second_call_calls_it_off(self):
         self.b.design_later(1.0)

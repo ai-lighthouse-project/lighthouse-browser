@@ -427,6 +427,10 @@ DESIGN_JS = r"""(() => {
     .ins button { all: unset; cursor: pointer; }
     .ins .x { width: 20px; height: 20px; border-radius: 5px; text-align: center; color: #a3a3ad; font-size: 14px; line-height: 20px; }
     .ins .x:hover { background: #33343a; color: #fff; }
+    .ins.mini { width: auto; max-width: calc(100vw - 16px); }
+    .ins.mini > :not(.bar) { display: none; }
+    .ins .fold { width: 20px; height: 20px; border-radius: 5px; text-align: center; color: #a3a3ad; font-size: 11px; line-height: 20px; }
+    .ins .fold:hover { background: #33343a; color: #fff; }
     .ins .crumbs { display: flex; flex-wrap: wrap; gap: 2px 3px; padding: 0 10px 6px; color: #8b8b96;
       font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
     .ins .crumbs button { color: #9db7ff; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -465,7 +469,10 @@ DESIGN_JS = r"""(() => {
   let on = false, changes = [], pend = [], sel = null, selN = 0, info = null, scope = "rule", hov = null;
   let drag = null, moving = null, editing = null, cur = null, later = 0, tick = 0, veiled = false;
   let lastX = -1, lastY = -1, held = 0;
-  let top = true, elsewhere = false, holed = "";   // the page's own frame; the selection in another frame; the cover's holes   // where the pointer last was; the elements a state is held on (`hold`)
+  let top = true, elsewhere = false, holed = "";
+  let unfolded = null;                    // the panel unfolded (true) or folded to its bar (false) by the user; null: as
+                                          // the frame's size says -- folded in a small frame, whose content it would cover
+  const folded = () => (unfolded === null ? innerWidth < 480 || innerHeight < 360 : !unfolded);   // the page's own frame; the selection in another frame; the cover's holes   // where the pointer last was; the elements a state is held on (`hold`)
   const texts = new Map();                // the text changes done in the page: id -> {el, before, after}
   const moves = new Map();                // the elements moved among their siblings: id -> {el, parent, from}
   let grab = null, dropLine = null;       // the selected element pressed, perhaps to drag it to another place
@@ -564,15 +571,35 @@ DESIGN_JS = r"""(() => {
   const place = (el, x, y, w, h) => { el.hidden = !(w > 0 && h > 0); Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); };
   const name = (el) => el.localName + (el.id ? `#${el.id}` : el.classList.length ? "." + [...el.classList].slice(0, 2).join(".") : "");
   // The cover has a hole over each iframe: the pointer there goes to the iframe, whose own copy of this script takes it.
+  // Iframes may overlap (a popup's over an app's pane): the holes are their union, cut as rectangles that don't
+  // overlap -- the even-odd rule would fill an overlap in again.
   function holes() {
-    let d = "", n = 0;
+    const rs = [];
     for (const f of document.querySelectorAll("iframe, frame")) {
       const r = f.getBoundingClientRect();
-      if (r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) continue;
-      d += `M${r.left} ${r.top}H${r.right}V${r.bottom}H${r.left}Z`;
-      n++;
+      const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top), x1 = Math.min(innerWidth, r.right), y1 = Math.min(innerHeight, r.bottom);
+      if (x1 - x0 >= 2 && y1 - y0 >= 2) rs.push([x0, y0, x1, y1]);
     }
-    const v = n ? `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0Z${d}")` : "";
+    let d = "";
+    if (rs.length) {
+      const xs = [...new Set(rs.flatMap((r) => [r[0], r[2]]))].sort((a, b) => a - b);
+      const ys = [...new Set(rs.flatMap((r) => [r[1], r[3]]))].sort((a, b) => a - b);
+      for (let j = 0; j + 1 < ys.length; j++) {          // each band between two edges: its runs of covered cells
+        const my = (ys[j] + ys[j + 1]) / 2;
+        let from = null;
+        for (let i = 0; i + 1 < xs.length; i++) {
+          const mx = (xs[i] + xs[i + 1]) / 2;
+          const inside = rs.some((r) => mx > r[0] && mx < r[2] && my > r[1] && my < r[3]);
+          if (inside && from === null) from = xs[i];
+          if ((!inside || i + 2 === xs.length) && from !== null) {
+            const to = inside ? xs[i + 1] : xs[i];
+            d += `M${from} ${ys[j]}H${to}V${ys[j + 1]}H${from}Z`;
+            from = null;
+          }
+        }
+      }
+    }
+    const v = d ? `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0Z${d}")` : "";
     if (v !== holed) { holed = v; cover.style.clipPath = v; }
   }
   function draw() {
@@ -643,6 +670,7 @@ DESIGN_JS = r"""(() => {
     ins.hidden = !on || (!sel && (!top || elsewhere));   // (with nothing selected: only the page's own frame says how to
     if (ins.hidden) { fields = {}; return; }           // begin, and none while another frame has the selection)
     if (!sel) {
+      ins.classList.remove("mini");
       ins.innerHTML = '<div class="bar"><span class="ttl">Design mode</span><button class="x" data-act="leave" title="Leave design mode (Esc)">×</button></div>' +
         '<div class="none">Click an element on the page to change its spacing, size, text and colors.</div>' +
         (held ? `<div class="state"><span>Held</span><button class="rel" data-act="release" title="Let go of every state held on the page">Release ${held} held</button></div>` : "");
@@ -654,6 +682,7 @@ DESIGN_JS = r"""(() => {
     const prim = info && info.primary !== null && info.primary !== undefined ? info.rules[info.primary] : null;
     const n = prim ? count(prim.selector) : 0;
     let h = `<div class="bar"><span class="ttl" title="${esc((info && info.label) || name(sel))}">${esc((info && info.label) || name(sel))}</span>` +
+      `<button class="fold" data-act="fold" title="${folded() ? "Show the values" : "Fold to this bar"}">${folded() ? "▾" : "▴"}</button>` +
       '<button class="x" data-act="leave" title="Leave design mode (Esc)">×</button></div><div class="crumbs">' +
       chain.map((e, i) => i === chain.length - 1 ? `<span>${esc(name(e))}</span>`
         : `<button data-act="up:${chain.length - 1 - i}" title="Select ${esc(name(e))}">${esc(name(e))}</button><span>›</span>`).join("") + "</div>" +
@@ -682,6 +711,7 @@ DESIGN_JS = r"""(() => {
       "Double-click text to rewrite it. Drag the selected element to move it among its neighbours. Esc leaves. " +
       "For a menu or card that opens on hover: Option-click the Design button, hover it open within 3 s, and the mode holds it open.</div>";
     ins.innerHTML = h;
+    ins.classList.toggle("mini", folded());
     fields = {};
     for (const i of ins.querySelectorAll("input")) fields[i.dataset.p] = i;
     values();
@@ -816,6 +846,7 @@ DESIGN_JS = r"""(() => {
     if (k === "set" && info) { preview(v, w); commit(v); values(); }
     if (k === "pin" && info) { commit(); say({ t: "pin", n: selN, state: v }); }
     if (a === "release") say({ t: "release" });
+    if (a === "fold") { unfolded = folded(); panel(); dock(); }
   }
   function down(ev) {
     const hit = mine(ev);
