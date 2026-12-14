@@ -3352,8 +3352,11 @@ class LoginsTest(unittest.TestCase):
         self.assertEqual(browser.site_of(".news.bbc.co.uk"), "bbc.co.uk")
         self.assertEqual(browser.site_of("127.0.0.1"), "127.0.0.1")
         self.assertEqual(browser.site_of("localhost"), "localhost")
+        bars = ["menubar", "toolbar", "status", "scrollbars", "resizable"]   # (as Chrome tells a plain window.open)
         for features, popup in ((["noopener", "width=500", "height=600"], True), (["popup"], True), (["left=10"], True),
-                                (["noopener"], False), (["noopener", "noreferrer"], False), ([], False), (None, False)):
+                                (["width=400", "height=300", "resizable"], True), (bars[1:], True),
+                                (bars, False), (bars + ["noopener"], False), (["noopener"], False),
+                                (["noopener", "noreferrer"], False), ([], False), (None, False)):
             self.assertIs(browser.popup_window(features), popup, features)
 
     def test_a_cookie_as_another_chrome_takes_it(self):

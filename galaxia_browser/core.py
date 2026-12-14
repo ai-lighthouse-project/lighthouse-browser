@@ -139,6 +139,8 @@ UNLOAD_AFTER = 10.0         # minutes a tab goes unshown before its page is unlo
                             # setting `unload` says (`unload_after`)
 UNLOAD_EVERY = 30.0         # the most seconds between looks at which tabs are due to be unloaded (`Browsers._unloading`)
 AGENT_KEEP = 300.0          # seconds a tab the agent's tool acted on stays loaded after, shown or not
+ENDED_SOON = 10.0           # seconds: a tab kept after its page ended by itself (`Browser._dropped`), whose page, opened
+                            # again, ends by itself again so soon, closes itself: let go, as Chrome lets it
 UNLOAD_ASK = 2.0            # the most seconds a page is waited on to say whether it holds what unloading would lose
 CALL_WAIT = 20.0            # the most a call to Chrome is waited for
 NAV_WAIT = 20.0             # the most the agent's navigation waits for its site to answer, before it is stopped
@@ -430,11 +432,20 @@ def executable() -> Optional[str]:
 _ua_known: Dict[Tuple[str, float], Optional[str]] = {}
 
 
+#: What Chrome tells of a window.open that asked for no popup window (Page.windowOpen's windowFeatures): each of these
+#: bars, on (with noopener or noreferrer, if asked) -- told of a plain window.open(url) as well as of one with no
+#: features at all. A popup window's turns one off, or asks for a size or a place (`popup_window`).
+BARS = frozenset(("menubar", "toolbar", "status", "scrollbars", "resizable"))
+PLACED = frozenset(("popup", "width", "height", "left", "top", "innerwidth", "innerheight", "outerwidth", "outerheight",
+                    "screenx", "screeny"))
+
+
 def popup_window(features) -> bool:
-    """Whether a page's window.open asked for a popup window -- features beyond noopener/noreferrer (a size, a place):
-    Chrome opens it in a window without a toolbar, whatever the page then reads of its bars (one opened noopener reads
-    them visible)."""
-    return any(str(f).split("=")[0].strip().lower() not in ("noopener", "noreferrer", "") for f in features or [])
+    """Whether a page's window.open asked for a popup window -- a size, a place, or a bar off: Chrome opens it in a
+    window without a toolbar, whatever the page then reads of its bars (one opened noopener reads them visible). Not a
+    tab a page opened as Drive opens a doc (window.open(url): every bar on, BARS) -- a tab as any other."""
+    names = {str(f).split("=")[0].strip().lower() for f in features or []} - {"noopener", "noreferrer", ""}
+    return bool(names & PLACED) or (bool(names) and not BARS <= names)
 
 
 def ordinary_ua(exe: str) -> Optional[str]:
@@ -1274,6 +1285,7 @@ class Chrome:
                 for b in list(self.browsers.open.values()):
                     for t in list(b.tabs):
                         if not t.unloaded:
+                            t.closing = True
                             conn.post("Target.closeTarget", {"targetId": t.target})
             conn.stop()
 
@@ -1345,6 +1357,9 @@ class Tab:
         self.unloaded = False
         self.unloaded_at = 0.0
         self.seen_at = time.time()  # when it was last shown (or opened, or opened again)
+        self.paged_at = self.seen_at   # when its page was opened (or opened again: `_wake`)
+        self.ended_at = 0.0         # when its page last ended by itself, the tab kept (`Browser._dropped`)
+        self.closing = False        # closed here (`close_tab`, the user's Chrome let go): its page's end no surprise
         self.used_at = 0.0          # when the agent's tool last acted on it
         self.scroll: Optional[Tuple[float, float]] = None   # where its page was scrolled to as it was unloaded: put back
         self.scroll_from = 0        # ... once a load begun after `starts` was this (opened again) has finished
@@ -1845,6 +1860,7 @@ class Browser:
                 raise
             with self.lock:
                 tab.unloaded, tab.seen_at, tab.scroll_from = False, time.time(), tab.starts
+                tab.paged_at = tab.seen_at
                 tab.loading = url != "about:blank"   # (from now: Page.navigate answers after its frameStartedLoading)
         if url != "about:blank":
             threading.Thread(target=self._reload, args=(cdp, tab, url), name="ag-browser-wake", daemon=True).start()
@@ -1919,34 +1935,47 @@ class Browser:
                 shown = self.tabs[self.active] if self.tabs and any(v.visible for v in self.viewers) else None
                 if tab.unloaded or tab not in self.tabs or tab is shown or tab.dialog:
                     return False
-                target, session, frames = tab.target, tab.session, list(tab.frames.values())
-                tab.unloaded, tab.unloaded_at = True, time.time()
-                tab.target = tab.session = ""
+                was = self._asleep(tab)
                 tab.scroll = (float(x), float(y)) if isinstance(x, (int, float)) and isinstance(y, (int, float)) \
                     and (x or y) else None
-                tab.loading, tab.frames, tab.requests = False, {}, {}
-                tab.tip = tab.popup = tab.chooser = None
-                tab.ui_ctx = tab.cue_ctx = tab.design_ctx = None
-                tab.design_in, tab.design_sent, tab.design_sel = set(), "", None
-                tab.design_frames, tab.design_docs, tab.design_pins, tab.frames_through = {}, set(), {}, False
-                tab.cues_sent, tab.cast, tab.back, tab.fwd = "", None, False, False
-                if self.casting == session:
-                    self.casting = None
-                if self.cues_on == target:
-                    self.cues_on = ""
-                self.shots.pop(target, None)
-                for f in [f for f, (t, _) in self.frame_owner.items() if t == target]:
-                    del self.frame_owner[f]
-            for k in (target, session, *frames):
-                self.browsers.owner.pop(k, None)
-            self._forget_refs(target)
-            if self.video.tab is tab:
-                self.video.gone()
-            cdp.post("Target.closeTarget", {"targetId": target})
+            self._let_go(tab, *was)
+            cdp.post("Target.closeTarget", {"targetId": was[0]})
         self.chrome.later(self._recast)
         self._publish()
         self._save()
         return True
+
+    def _asleep(self, tab: Tab) -> Tuple[str, str, List[str]]:
+        """The tab marked unloaded, its page let go of: its target and session "", what Chrome told of its page
+        forgotten -- its address, title and icon kept, to open again (`_wake`). Its lock held; `_let_go` after, with what
+        it returns -- the page's target, session and frames' sessions, as they were."""
+        target, session, frames = tab.target, tab.session, list(tab.frames.values())
+        tab.unloaded, tab.unloaded_at = True, time.time()
+        tab.target = tab.session = ""
+        tab.scroll = None
+        tab.loading, tab.frames, tab.requests = False, {}, {}
+        tab.tip = tab.popup = tab.chooser = tab.dialog = None
+        tab.ui_ctx = tab.cue_ctx = tab.design_ctx = None
+        tab.design_in, tab.design_sent, tab.design_sel = set(), "", None
+        tab.design_frames, tab.design_docs, tab.design_pins, tab.frames_through = {}, set(), {}, False
+        tab.cues_sent, tab.cast, tab.back, tab.fwd = "", None, False, False
+        if self.casting == session:
+            self.casting = None
+        if self.cues_on == target:
+            self.cues_on = ""
+        self.shots.pop(target, None)
+        for f in [f for f, (t, _) in self.frame_owner.items() if t == target]:
+            del self.frame_owner[f]
+        return target, session, frames
+
+    def _let_go(self, tab: Tab, target: str, session: str, frames: List[str]) -> None:
+        """What else held a page put to sleep (`_asleep`) let go of: which Browser its events are, its elements' refs,
+        its video. Its lock not held."""
+        for k in (target, session, *frames):
+            self.browsers.owner.pop(k, None)
+        self._forget_refs(target)
+        if self.video.tab is tab:
+            self.video.gone()
 
     def _kept_tabs(self) -> List[dict]:
         """Its tabs as its row keeps them (`browser`.tabs): each one's address, title and own id (Tab.id: a link to it
@@ -2296,10 +2325,33 @@ class Browser:
         self.chrome.later(lambda: in_db(lambda conn: visited.visit(conn, url, typed=typed)))
 
     def _dropped(self, target: Optional[str]) -> None:
+        """A tab's page gone, other than put to sleep here (`_unload`: its tab's target "" by then). Closed with its
+        tab (`close_tab`: the user's, the agent's), or a popup window a page opened, done (a sign-in's: window.close):
+        the tab goes with it, as in Chrome. Any other page that ended by itself -- closed by its own script, by the page
+        that opened it, or with that page (Electron's way in the ag app, before frontend/desktop's `outlivesOpener`) --
+        its tab kept, asleep as an unloaded one is (`_asleep`), to load again at its address as it is shown or used: a
+        tab leaves only when someone closes it. One whose page, opened again so, ends by itself again within ENDED_SOON
+        closes itself: let go."""
+        now = time.time()
         with self.lock:
             gone = next((t for t in self.tabs if target and t.target == target), None)
-        if gone is not None:
+            if gone is None:
+                return
+            again = bool(gone.ended_at) and gone.paged_at >= gone.ended_at and now - gone.paged_at < ENDED_SOON
+            kept = not (gone.closing or gone.windowed or again)
+            if kept:
+                was = self._asleep(gone)
+                gone.ended_at = now
+                i = self.tabs.index(gone)
+        if not kept:
             self._drop(gone)
+            return
+        self._let_go(gone, *was)
+        self.note(f"tab {i + 1}'s page closed by itself, its tab kept, to load again as it is shown: "
+                  f"{gone.title or gone.url or 'blank'}")
+        self.chrome.later(self._recast)
+        self._publish()
+        self._save()
 
     def _drop(self, gone: Tab) -> None:
         """A tab gone from its tabs: its page closed, or the tab closed while unloaded."""
@@ -3262,6 +3314,7 @@ class Browser:
     def close_tab(self, index: int, by_user: bool = True) -> None:
         tab = self.tab(index, wake=False)
         if not tab.unloaded:                             # (one unloaded has no page to close)
+            tab.closing = True                           # (its page's end, told meanwhile: its tab goes, `_dropped`)
             self.chrome.cdp().call("Target.closeTarget", {"targetId": tab.target})
         if by_user:
             self.note(f"closed tab {index + 1}: {tab.title or tab.url or 'blank'}")

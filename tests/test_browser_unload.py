@@ -9,6 +9,7 @@ open (as a live reload's does) take every connection Chrome allows the site, and
 Run in the app's folder: python -m unittest discover -s tests."""
 import functools
 import http.server
+import json
 import secrets
 import socketserver
 import threading
@@ -183,6 +184,73 @@ class UnloadTest(AppTabs):
                          ["http://example.test/a", "http://example.test/b"])
 
 
+
+class EndedTest(AppTabs):
+    """A tab whose page ended by itself -- not closed with its tab (`close_tab`), nor unloaded -- kept, asleep, to load
+    again as it is shown (`Browser._dropped`): a tab leaves only when someone closes it. But a popup window a page
+    opened goes as it closes itself (a sign-in's, done), and a page that ends again as soon as it is opened again closes
+    itself: let go."""
+
+    def ended(self, tab: browser.Tab) -> None:
+        self.b.event("Target.targetDestroyed", {"targetId": tab.target}, None)
+
+    def notes(self) -> str:
+        return "\n".join(what for _, what in self.b.lately)
+
+    def test_a_tab_whose_page_ended_by_itself_is_kept_asleep_and_opens_again_as_it_is_shown(self):
+        target = self.a.target
+        self.ended(self.a)
+        self.assertEqual(self.b.tabs, [self.a, self.bb])                     # in its place
+        self.assertTrue(self.a.unloaded)
+        self.assertEqual((self.a.url, self.a.title, self.a.target), ("http://example.test/a", "A", ""))
+        self.assertNotIn(target, self.bs.owner)
+        self.assertEqual(self.b.state()["tabs"][0]["unloaded"], True)
+        self.assertIn("tab 1's page closed by itself, its tab kept", self.notes())
+        self.assertEqual([t["url"] for t in self.b._kept_tabs()], ["http://example.test/a", "http://example.test/b"])
+        made = len(self.app.made())
+        self.b.switch(0)                                                     # shown: opened again
+        self.assertFalse(self.a.unloaded)
+        self.assertEqual(len(self.app.made()), made + 1)
+        self.assertTrue(until(lambda: ("Page.navigate", {"url": "http://example.test/a"}, self.a.session) in self.app.sent))
+
+    def test_the_tab_in_front_whose_page_ended_opens_again_at_once(self):
+        target = self.bb.target
+        self.ended(self.bb)
+        self.assertTrue(until(lambda: not self.bb.unloaded and self.bb.target not in ("", target)))
+        self.assertEqual(self.b.tabs, [self.a, self.bb])
+
+    def test_a_page_ending_again_as_soon_as_it_is_opened_again_closes_itself_and_its_tab_goes(self):
+        self.ended(self.a)
+        self.b.switch(0)
+        self.ended(self.a)                                                   # at once: it closes itself
+        self.assertEqual(self.b.tabs, [self.bb])
+
+    def test_one_ending_again_long_after_it_was_opened_again_is_kept_again(self):
+        self.ended(self.a)
+        self.b.switch(0)
+        self.b.switch(1)
+        self.a.paged_at -= browser.ENDED_SOON + 1
+        self.ended(self.a)
+        self.assertEqual(self.b.tabs, [self.a, self.bb])
+        self.assertTrue(self.a.unloaded)
+
+    def test_a_popup_window_or_a_tab_being_closed_goes_with_its_page(self):
+        self.a.windowed = True                                               # a sign-in popup, done: window.close
+        self.ended(self.a)
+        self.assertEqual(self.b.tabs, [self.bb])
+        self.bb.closing = True                                               # its page's end told before `close_tab`
+        self.ended(self.bb)                                                  # is answered
+        self.assertEqual(self.b.tabs, [])
+        self.assertNotIn("closed by itself", self.notes())
+
+    def test_closing_a_tab_lets_its_page_end_without_keeping_it(self):
+        self.b.close_tab(0)
+        self.assertTrue(self.a.closing)
+        self.ended(self.a)                                                   # (Chrome's word of it, after)
+        self.assertEqual(self.b.tabs, [self.bb])
+        self.assertEqual(self.b.closed[-1]["url"], "http://example.test/a")
+        self.assertNotIn("closed by itself", self.notes())
+
 #: A site whose pages each keep a request open, as a live reload's script does (mkdocs serve's): /poll answered only
 #: after HOLD seconds, then asked again.
 HOLD = 8.0
@@ -288,6 +356,53 @@ class ChromeUnloadTest(ChromeBase):
               f"{quick:.2f} s")
         self.assertLess(quick, 2.0)
 
+
+    def opened_by(self, url: str, features: str = "") -> browser.Tab:
+        """A tab the page in front opens (window.open, as a click of its would), the page keeping hold of it (window.w):
+        once its tab is among the Browser's, loaded."""
+        n, tab = len(self.b.tabs), self.b.tab()
+        self.bs.chrome.cdp().call("Runtime.evaluate", {
+            "expression": f"window.w = window.open({json.dumps(url)}, '_blank', {json.dumps(features)}); 1",
+            "userGesture": True}, tab.session)
+        self.assertTrue(self.until(lambda: len(self.b.tabs) == n + 1 and self.b.tabs[-1].url == url
+                                   and self.b.tabs[-1].title and not self.b.tabs[-1].loading, 15),
+                        [(t.url, t.title) for t in self.b.tabs])  # (loaded: adopted, its `loads` may stay 0)
+        return self.b.tabs[-1]
+
+    def pages(self):
+        return [t["targetId"] for t in self.bs.chrome.cdp().call("Target.getTargets")["targetInfos"]]
+
+    def test_a_tab_whose_page_the_page_that_opened_it_closed_is_kept_and_loads_again_as_shown(self):
+        """As a doc Drive opened went, in the ag app, with Drive's tab unloaded: its page ended, its tab stays."""
+        opener = self.serve("opener.html", "<!doctype html><title>Opener</title><p>opener</p>")
+        doc = self.serve("doc.html", "<!doctype html><title>Doc</title><p>the doc</p>")
+        self.text("navigate", url=opener)
+        viewer = self.b.join(native=True)
+        self.addCleanup(self.b.leave, viewer)
+        opened = self.opened_by(doc)
+        self.assertFalse(opened.windowed)
+        target = opened.target
+        self.b.switch(0)
+        self.js("window.w.close()")                                          # the opener's page closes it
+        self.assertTrue(self.until(lambda: target not in self.pages() and opened.unloaded, 10))
+        self.assertEqual(len(self.b.tabs), 2)
+        self.assertIs(self.b.tabs[1], opened)
+        self.assertEqual((opened.url, opened.title), (doc, "Doc"))
+        self.assertIn("(unloaded", self.text("tabs"))
+        self.b.switch(1)                                                     # shown: loaded again
+        self.assertTrue(self.until(lambda: not opened.unloaded and opened.loads > 0, 10))   # (opened here: counted)
+        self.assertEqual(self.js("document.querySelector('p').textContent"), "the doc")
+
+    def test_a_popup_window_that_closes_itself_goes(self):
+        opener = self.serve("opener.html", "<!doctype html><title>Opener</title><p>opener</p>")
+        pop = self.serve("pop.html", "<!doctype html><title>Signed in</title><p>done</p>")
+        self.text("navigate", url=opener)
+        popup = self.opened_by(pop, "width=400,height=300")
+        self.assertTrue(popup.windowed)
+        self.assertIs(self.b.tab(), popup)
+        self.js("window.close()")                                            # done: closes itself
+        self.assertTrue(self.until(lambda: popup not in self.b.tabs, 10), [t.url for t in self.b.tabs])
+        self.assertEqual([t.url for t in self.b.tabs], [opener])
 
 if __name__ == "__main__":
     unittest.main()
