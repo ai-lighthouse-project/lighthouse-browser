@@ -348,7 +348,9 @@ def lines(changes: List[dict]) -> List[str]:
         seen.setdefault((str(c.get("url") or ""), str(c.get("path") or "")), []).append(c)
     for (url, path), group in seen.items():
         first = group[0]
-        out.append(f"{first.get('label') or 'an element'} -- {path or 'the page'}" + (f" -- on {url}" if url else ""))
+        page = str(first.get("page") or "")
+        out.append(f"{first.get('label') or 'an element'} -- {path or 'the page'}" + (f" -- on {url}" if url else "")
+                   + (f" (an iframe in the page {page})" if page else ""))
         if first.get("component"):
             out.append("  drawn by: " + " < ".join(first["component"]))
         for c in group:
@@ -417,7 +419,7 @@ DESIGN_JS = r"""(() => {
     .drop { position: fixed; pointer-events: none; background: #7c3aed; border-radius: 2px; box-shadow: 0 0 0 1px #fff; }
     .bub { padding: 2px 7px; border-radius: 4px; background: #18181b; color: #fff; white-space: nowrap;
       font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; transform: translate(10px, -130%); }
-    .ins { position: fixed; top: 12px; right: 12px; width: 300px; max-height: calc(100vh - 24px); overflow: auto; pointer-events: auto;
+    .ins { position: fixed; top: 12px; right: 12px; width: min(300px, calc(100vw - 16px)); max-height: calc(100vh - 24px); overflow: auto; pointer-events: auto;
       background: #1f2023; color: #e7e7ea; border: 1px solid #3a3b40; border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .35);
       font: 12px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none; }
     .ins .bar { display: flex; align-items: center; gap: 6px; padding: 8px 8px 6px 10px; cursor: move; }
@@ -462,7 +464,8 @@ DESIGN_JS = r"""(() => {
   let host = null, root = null, cover, hovBox, selBox, tag, bub, ins, bands = {}, hds = {}, fields = {}, sheet = null;
   let on = false, changes = [], pend = [], sel = null, selN = 0, info = null, scope = "rule", hov = null;
   let drag = null, moving = null, editing = null, cur = null, later = 0, tick = 0, veiled = false;
-  let lastX = -1, lastY = -1, held = 0;   // where the pointer last was; the elements a state is held on (`hold`)
+  let lastX = -1, lastY = -1, held = 0;
+  let top = true, elsewhere = false, holed = "";   // the page's own frame; the selection in another frame; the cover's holes   // where the pointer last was; the elements a state is held on (`hold`)
   const texts = new Map();                // the text changes done in the page: id -> {el, before, after}
   const moves = new Map();                // the elements moved among their siblings: id -> {el, parent, from}
   let grab = null, dropLine = null;       // the selected element pressed, perhaps to drag it to another place
@@ -560,10 +563,23 @@ DESIGN_JS = r"""(() => {
   const px = (v) => parseFloat(v) || 0;
   const place = (el, x, y, w, h) => { el.hidden = !(w > 0 && h > 0); Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); };
   const name = (el) => el.localName + (el.id ? `#${el.id}` : el.classList.length ? "." + [...el.classList].slice(0, 2).join(".") : "");
+  // The cover has a hole over each iframe: the pointer there goes to the iframe, whose own copy of this script takes it.
+  function holes() {
+    let d = "", n = 0;
+    for (const f of document.querySelectorAll("iframe, frame")) {
+      const r = f.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) continue;
+      d += `M${r.left} ${r.top}H${r.right}V${r.bottom}H${r.left}Z`;
+      n++;
+    }
+    const v = n ? `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0Z${d}")` : "";
+    if (v !== holed) { holed = v; cover.style.clipPath = v; }
+  }
   function draw() {
     if (!host) return;
     host.style.display = on && !veiled ? "block" : "none";
     if (!on) return;
+    holes();
     if (sel && !sel.isConnected) deselect();
     const h = hov && hov !== sel && !drag && !editing && hov.isConnected ? hov.getBoundingClientRect() : null;
     if (h) place(hovBox, h.left, h.top, h.width, h.height); else hovBox.hidden = true;
@@ -624,8 +640,8 @@ DESIGN_JS = r"""(() => {
   function panel() {
     if (!ins) return;
     cur = null;                           // (its fields are made anew: none of the old ones is left to take a value from)
-    ins.hidden = !on;
-    if (!on) return;
+    ins.hidden = !on || (!sel && (!top || elsewhere));   // (with nothing selected: only the page's own frame says how to
+    if (ins.hidden) { fields = {}; return; }           // begin, and none while another frame has the selection)
     if (!sel) {
       ins.innerHTML = '<div class="bar"><span class="ttl">Design mode</span><button class="x" data-act="leave" title="Leave design mode (Esc)">×</button></div>' +
         '<div class="none">Click an element on the page to change its spacing, size, text and colors.</div>' +
@@ -697,7 +713,10 @@ DESIGN_JS = r"""(() => {
     if (sel) say({ t: "select", n: selN });
     panel(); dock(); draw();
   }
-  function deselect() { sel = null; info = null; selN += 1; pend = pend.filter((p) => p.done); panel(); }
+  function deselect(quiet) {
+    if (sel && !quiet) say({ t: "deselect", n: selN });
+    sel = null; info = null; selN += 1; pend = pend.filter((p) => p.done); panel();
+  }
   function norm(prop, text) {             // what the user typed as a value of `prop`, or null
     let t = String(text).trim();
     if (!t || t.length > 200) return null;
@@ -916,6 +935,7 @@ DESIGN_JS = r"""(() => {
     if (type === "pointerdown") down(ev);
     else if (type === "pointermove") move(ev);
     else if (type === "pointerup" || type === "pointercancel") up(ev);
+    else if (type === "pointerout" && ev.target === host && ev.relatedTarget !== host && hov) { hov = null; draw(); }
     else if (type === "click") {
       const hit = mine(ev), b = hit && hit.closest("[data-act]");
       if (b && !b.disabled) act(b.dataset.act);
@@ -988,8 +1008,11 @@ DESIGN_JS = r"""(() => {
       const was = on;
       on = !!state.on;
       changes = state.changes || [];
-      const heldWas = held;
+      const heldWas = held, placeWas = `${top}${elsewhere}`;
       held = state.held || 0;
+      top = state.top !== false;
+      elsewhere = !!state.elsewhere;
+      if (elsewhere && sel) { if (editing) finish(true); commit(); deselect(true); }   // selected in another frame
       pend = pend.filter((p) => !p.done || (!kept(p) && Date.now() - p.done < 800));
       rebuild(); applied();
       if (on && !ensure()) return;
@@ -1000,7 +1023,7 @@ DESIGN_JS = r"""(() => {
         tick = on ? setInterval(() => { if (sel && !drag && !(root.activeElement && root.activeElement.dataset.p)) values(); draw(); }, 300) : 0;
         if (!on) { sel = null; info = null; selN += 1; }
         panel();
-      } else if (on && held !== heldWas && !(root.activeElement && root.activeElement.dataset.p)) panel();
+      } else if (on && (held !== heldWas || `${top}${elsewhere}` !== placeWas) && !(root.activeElement && root.activeElement.dataset.p)) panel();
       else if (on) values(root.activeElement && root.activeElement.dataset.p ? root.activeElement : undefined);
       draw();
     },

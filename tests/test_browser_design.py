@@ -340,5 +340,101 @@ class DesignStatesTest(DesignBase):
         self.assertEqual(self.js("getComputedStyle(m).backgroundColor"), "rgb(221, 221, 221)")   # not hovered: as it was
 
 
+INNER = """<!doctype html><title>Panel</title><style>body { margin: 0; font: 16px sans-serif; }
+.row { padding: 6px 10px; margin: 4px; color: rgb(1, 2, 3); }</style>
+<div class="row" id="r1">First row</div><div class="row" id="r2">Second row</div>"""
+
+
+@unittest.skipUnless(browser.available(), "no Chrome here")
+class DesignFramesTest(DesignBase):
+    """The mode inside iframes, as an app's panels are in Galaxia's page: one of the page's own site (its frames run in
+    the page's session), one of another site (Chrome runs it apart, in a session of its own)."""
+
+    def setUp(self):
+        super().setUp()
+        self.b.set_design(False)
+        inner = self.serve("inner.html", INNER)
+        port = inner.split(":")[2].split("/")[0]
+        self.write("outer.html", f"""<!doctype html><title>Shell</title><body style="margin:0">
+<div id="bar" style="height:40px;padding:0 8px">Shell bar</div>
+<iframe id="same" src="http://localhost:{port}/inner.html" style="border:0;width:520px;height:560px"></iframe><iframe
+ id="other" src="http://127.0.0.1:{port}/inner.html" style="border:0;width:520px;height:560px"></iframe>""")
+        self.b.resize(1100, 640, 1)                      # (an app's panel's size: the values panel fits in it)
+        self.text("navigate", url=f"http://localhost:{port}/outer.html")
+        self.tab = self.b.tab()
+        self.b.set_design(True)
+        self.assertTrue(self.until(lambda: len([f for f in self.tab.design_frames.values() if f["url"] or f["main"]]) == 3,
+                                   wait=8), "the mode's script not in all three frames")
+        self.assertTrue(self.until(lambda: all(f["sent"] for f in self.tab.design_frames.values())))
+
+    def frame(self, which):
+        """The mode's frame `which`: "same" (the page's session) or "other" (its own)."""
+        return next(f for f in self.tab.design_frames.values()
+                    if not f["main"] and (f["session"] == self.tab.session) == (which == "same"))
+
+    def in_frame(self, which, expression):
+        f = self.frame(which)
+        return self.bs.chrome.cdp().call("Runtime.evaluate", {"expression": expression, "contextId": f["ctx"],
+                                                              "returnByValue": True}, f["session"])["result"].get("value")
+
+    def pick_in(self, which, dy):
+        """The first row of iframe `which` selected, by a click at its place on the page; -> its frame."""
+        box = self.box("#" + which)
+        before = (self.tab.design_sel or {}).get("n"), (self.tab.design_sel or {}).get("ctx")
+        self.click(box["left"] + 60, box["top"] + dy)
+        self.assertTrue(self.until(lambda: ((self.tab.design_sel or {}).get("n"), (self.tab.design_sel or {}).get("ctx")) != before),
+                        f"nothing selected in {which}")
+        self.chores_done()
+        self.assertTrue(self.until(lambda: self.in_frame(which, "__agDesignUI.told()")))
+        return self.frame(which)
+
+    def test_an_element_in_an_iframe_of_the_page_s_site_is_changed_and_kept_by_its_frame(self):
+        self.pick_in("same", 12)
+        sel = self.tab.design_sel
+        self.assertEqual((sel["path"], sel["main"], [r["selector"] for r in sel["rules"]]), ("#r1", False, [".row"]))
+        self.assertEqual(self.js("document.title"), "Shell")      # neither frame got the click
+        at = self.in_frame("same", "__agDesignUI.field('padding-left')")
+        top = self.box("#same")
+        self.click(top["left"] + at[0], top["top"] + at[1], count=3)
+        self.type("30")
+        self.press("Enter")
+        self.assertTrue(self.until(lambda: self.b.design_changes))
+        c = self.b.design_changes[0]
+        self.assertEqual((c["selector"], c["prop"], c["after"], c["count"]), (".row", "padding-left", "30px", 2))
+        self.assertTrue(c["url"].endswith("/inner.html") and c["page"] == self.tab.url, c)
+        self.assertTrue(c["frame"].startswith("frame http://localhost:"), c["frame"])
+        self.assertEqual(self.in_frame("same", "getComputedStyle(r2).paddingLeft"), "30px")
+        self.assertEqual(self.in_frame("other", "getComputedStyle(r2).paddingLeft"), "10px")   # another frame: not it
+        self.assertIn("(an iframe in the page ", "\n".join(design.lines(self.b.design_changes)))
+
+        # the page loaded again: drawn again in its iframe
+        self.text("navigate", url=self.tab.url)
+        self.assertTrue(self.until(lambda: any(not f["main"] and f["url"] for f in self.tab.design_frames.values()), wait=8))
+        self.assertTrue(self.until(lambda: self.in_frame("same", "getComputedStyle(r2).paddingLeft") == "30px", wait=5))
+
+        self.assertEqual(self.b.design_send()["sent"], 1)
+        self.assertTrue(self.b.design_changes[0]["image"], "no picture of an element in an iframe")
+
+    def test_an_element_in_an_iframe_of_another_site_and_one_panel_at_a_time(self):
+        other = self.pick_in("other", 12)
+        self.assertEqual(self.tab.design_sel["session"], other["session"])
+        self.assertNotEqual(other["session"], self.tab.session)    # (Chrome runs it apart)
+        top = self.box("#other")
+        at = self.in_frame("other", "__agDesignUI.field('color')")
+        self.click(top["left"] + at[0], top["top"] + at[1], count=3)
+        self.type("rgb(200, 0, 0)")
+        self.press("Enter")
+        self.assertTrue(self.until(lambda: self.b.design_changes))
+        self.assertEqual(self.b.design_changes[0]["frame"].split(":")[0:2], ["frame http", "//127.0.0.1"])
+        self.assertEqual(self.in_frame("other", "getComputedStyle(r1).color"), "rgb(200, 0, 0)")
+        panel = "(() => { const h = document.querySelector('ag-design'); return !!h; })()"
+        self.assertTrue(self.in_frame("other", panel))
+
+        # a click in the page's own frame selects there; the iframe lets go of its selection
+        self.click(20, 20)
+        self.assertTrue(self.until(lambda: (self.tab.design_sel or {}).get("main") is True))
+        self.assertTrue(self.until(lambda: self.in_frame("other", "__agDesignUI.selOf(0) === null && !__agDesignUI.told()")))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -193,6 +193,9 @@ WAIT_UNMET = "wait_unmet"   # a background wait or watch ended unmet -- failed, 
 WAIT_NOTE = "wait_note"     # ... its note while it runs (`notify`): it wakes its agent
 DESIGN_PAGE_KEYS = ("id", "kind", "scope", "selector", "wraps", "mark", "path", "prop", "before", "after", "from", "to")   # of a design
                             # change, what its page's script is given to draw it (design.py)
+DESIGN_EVENTS = frozenset({"Runtime.bindingCalled", "CSS.styleSheetAdded", "CSS.styleSheetRemoved",
+                           "Runtime.executionContextCreated", "Runtime.executionContextDestroyed",
+                           "Runtime.executionContextsCleared"})   # what design mode hears of a tab's frames
 DESIGN_SENT = "design_sent"  # the kind of the [[messages]] that hands the agent the user's design changes: it wakes it
 ACTING_KEEP = 1.2           # seconds after the agent's action a change of the page is still taken as its doing
 SHOWN_KEEP = 10             # the agent's latest actions the view lists, as the user is told them (`Browser.shown`)
@@ -1313,15 +1316,18 @@ class Tab:
         self.cues_sent = ""                             # what it was told to draw last
         # design mode (design.py), once turned on in it: its script's world in its main frame, what it was told last,
         # its page's stylesheets as Chrome tells of them (CSS.styleSheetAdded), their source maps read, and what the
-        # user selected last: {n, path, label, component, rules} (`Browser._design_select`)
-        self.design_ctx: Optional[int] = None
-        self.design_in = False                          # its script and binding asked of its pages (`_design_install`)
+        # user selected last, in whichever frame: {n, session, ctx, path, label, component, rules} (`Browser.
+        # _design_select`); the mode's script's world in each of its frames, by session and context (`_design_event`)
+        self.design_ctx: Optional[int] = None           # (its main frame's)
+        self.design_frames: Dict[Tuple[str, Any], dict] = {}
+        self.design_in: set = set()                     # the sessions its script and binding were asked of
         self.design_sent = ""
-        self.sheets: Dict[str, dict] = {}
+        self.sheets: Dict[Tuple[str, str], dict] = {}   # (by session and sheet)
         self.maps: Dict[str, Optional[browser_design.SourceMap]] = {}
         self.design_sel: Optional[dict] = None
-        self.design_pins: Dict[int, List[str]] = {}     # the states held on its page's elements (`_design_force`): by node
-        self.design_doc: Optional[int] = None           # the page (its script's world) whose document was asked of Chrome
+        self.design_pins: Dict[Tuple[str, int], List[str]] = {}   # the states held on its elements (`_design_force`):
+                                                        # by session and node
+        self.design_docs: set = set()                   # the sessions whose document was asked of Chrome
         self.windowed = False                           # a popup window a page opened (`popup_window`): no video for it
         self.visited = ""                               # the page last kept as opened in it (`Browser._visited`)
         # what a browser's tab strip and bar show of it (`Browser._look`): its site's icon, whether it can go back or
@@ -1426,6 +1432,13 @@ class FrameTab:
 
     def __setattr__(self, name: str, value: Any) -> None:   # (its own: never its tab's, which its page's are)
         object.__setattr__(self, name, value)
+
+
+class _Session:
+    """A session as a tab is given to what needs only its `session`."""
+
+    def __init__(self, session: str):
+        self.session = session
 
 
 class Viewer:
@@ -1720,8 +1733,8 @@ class Browser:
             except CdpError:
                 pass
         self._size(cdp, tab)
-        tab.design_in, tab.design_ctx, tab.design_sent, tab.design_sel = False, None, "", None
-        tab.sheets, tab.maps, tab.design_pins = {}, {}, {}
+        tab.design_in, tab.design_ctx, tab.design_sent, tab.design_sel = set(), None, "", None
+        tab.sheets, tab.maps, tab.design_pins, tab.design_frames, tab.design_docs = {}, {}, {}, {}, set()
 
     def _go(self, cdp: Cdp, tab: Tab, url: str, by_user: bool = True, sent: Optional[Callable[[], None]] = None) -> dict:
         """The tab taken to `url`: Page.navigate's answer, given once the site answers (or the navigation is cut short:
@@ -1908,7 +1921,8 @@ class Browser:
                 tab.loading, tab.frames, tab.requests = False, {}, {}
                 tab.tip = tab.popup = tab.chooser = None
                 tab.ui_ctx = tab.cue_ctx = tab.design_ctx = None
-                tab.design_in, tab.design_sent, tab.design_sel = False, "", None
+                tab.design_in, tab.design_sent, tab.design_sel = set(), "", None
+                tab.design_frames, tab.design_docs, tab.design_pins = {}, set(), {}
                 tab.cues_sent, tab.cast, tab.back, tab.fwd = "", None, False, False
                 if self.casting == session:
                     self.casting = None
@@ -1978,7 +1992,14 @@ class Browser:
             return self._target_event(method, params)
         tab = self._tab_of(session=session)
         if tab is None:
+            if method in DESIGN_EVENTS and session:      # design mode in a frame of another site (`_design_event`)
+                with self.lock:
+                    tab = next((t for t in self.tabs if session in t.frames.values()), None)
+                if tab is not None:
+                    self._design_event(tab, method, params, session)
             return
+        if method in DESIGN_EVENTS:
+            self._design_event(tab, method, params, session)
         if method.startswith("Network."):                # its page's requests, as an idle wait waits on them
             return tab.network(method, params)
         frame = params.get("frame") or {}
@@ -2041,13 +2062,6 @@ class Browser:
             self._ui(tab, params)
         elif method == "Runtime.bindingCalled" and params.get("name") == CUES_BINDING:
             self._cue_said(tab, params)
-        elif method == "Runtime.bindingCalled" and params.get("name") == browser_design.DESIGN_BINDING:
-            self._design_said(tab, params)
-        elif method == "CSS.styleSheetAdded":            # (while design mode has its page's styles told: `_design_install`)
-            header = params.get("header") or {}
-            tab.sheets[str(header.get("styleSheetId") or "")] = header
-        elif method == "CSS.styleSheetRemoved":
-            tab.sheets.pop(str(params.get("styleSheetId") or ""), None)
         elif method == "Runtime.executionContextCreated":
             c = params.get("context") or {}
             if c.get("name") == UI_WORLD and (c.get("auxData") or {}).get("frameId") == tab.target:
@@ -2055,11 +2069,8 @@ class Browser:
             if c.get("name") == CUES_WORLD and (c.get("auxData") or {}).get("frameId") == tab.target:
                 tab.cue_ctx, tab.cues_sent = c.get("id"), ""
                 self.chrome.later(self._publish)         # a new page: its marks as they are now (`_draw_cues`)
-            if c.get("name") == browser_design.DESIGN_WORLD and (c.get("auxData") or {}).get("frameId") == tab.target:
-                tab.design_ctx, tab.design_sent, tab.design_sel = c.get("id"), "", None
-                self.chrome.later(self._publish)         # a new page: the mode and its changes as they are (`_design_push`)
         elif method == "Runtime.executionContextsCleared":
-            tab.ui_ctx = tab.cue_ctx = tab.design_ctx = None
+            tab.ui_ctx = tab.cue_ctx = None
         elif method == "Overlay.inspectNodeRequested":   # the user's Pick, clicked (`set_mode`)
             node = params.get("backendNodeId")
             self.chrome.later(lambda: self._picked(node=node))
@@ -3614,10 +3625,13 @@ class Browser:
         if not s.get("halted") and (s.get("next") or s.get("acting") or s.get("playing")):
             self.stop()
 
-    # -- design mode (design.py): the page's look changed by hand, in the page; the changes handed to the agent
+    # -- design mode (design.py): the page's look changed by hand, in the page; the changes handed to the agent. The
+    # mode's script runs in every frame of the page -- the page's own and its iframes, each its own world
+    # (`Tab.design_frames`: by session and context) -- each frame drawing what is selected in it; one frame's selection
+    # at a time (`Tab.design_sel`, which knows its frame). A change is kept by the frame it is in (`_design_fkey`).
 
     def set_design(self, on: bool) -> dict:
-        """Design mode turned on or off, in the tab shown. On: its script put in the tab's pages if it is not there yet
+        """Design mode turned on or off, in the tab shown. On: its script put in the tab's frames if it is not there yet
         (`_design_install`) and told to take the user's input -- the page gets none until it is off. Off: the page
         takes it again; what was changed stays drawn over it until it is undone, or sent and taken off."""
         cdp = self.live()
@@ -3633,127 +3647,218 @@ class Browser:
         self._publish()
         return self.state()["design"]
 
-    def _design_force(self, cdp: Cdp, tab: Tab, node: int, states: List[str]) -> None:
-        """The element `node` shown as in `states` (hover, focus, active) whatever the pointer does, as DevTools' "force
-        state" does -- none: as it is. Kept by node (`design_pins`), to let go of."""
+    def _design_event(self, tab: Tab, method: str, params: dict, session: str) -> None:
+        """What Chrome tells of the mode in `tab`'s frames, from the tab's session or one of its frames of another site
+        (DESIGN_EVENTS): the mode's script's world made or gone in a frame, its binding called, a stylesheet added or
+        removed."""
+        if method == "Runtime.bindingCalled":
+            if params.get("name") == browser_design.DESIGN_BINDING:
+                self._design_said(tab, params, session)
+        elif method == "CSS.styleSheetAdded":
+            header = params.get("header") or {}
+            tab.sheets[(session, str(header.get("styleSheetId") or ""))] = header
+        elif method == "CSS.styleSheetRemoved":
+            tab.sheets.pop((session, str(params.get("styleSheetId") or "")), None)
+        elif method == "Runtime.executionContextCreated":
+            c = params.get("context") or {}
+            if c.get("name") != browser_design.DESIGN_WORLD:
+                return
+            fid = str((c.get("auxData") or {}).get("frameId") or "")
+            main = session == tab.session and fid == tab.target
+            f = {"session": session, "ctx": c.get("id"), "frame": fid, "main": main, "url": "", "sent": ""}
+            tab.design_frames[(session, f["ctx"])] = f
+            if main:
+                tab.design_ctx, tab.design_sent, tab.design_sel = f["ctx"], "", None
+                self.chrome.later(self._publish)         # a new page: the mode and its changes as they are (`_design_push`)
+            else:
+                self.chrome.later(lambda: self._design_frame_url(tab, f))
+        elif method == "Runtime.executionContextDestroyed":
+            gone = tab.design_frames.pop((session, params.get("executionContextId")), None)
+            if gone is not None:
+                self._design_gone(tab, [gone])
+        elif method == "Runtime.executionContextsCleared":
+            gone = [f for k, f in list(tab.design_frames.items()) if k[0] == session]
+            for f in gone:
+                tab.design_frames.pop((f["session"], f["ctx"]), None)
+            tab.design_docs.discard(session)
+            self._design_gone(tab, gone)
+
+    @staticmethod
+    def _design_gone(tab: Tab, gone: List[dict]) -> None:
+        """Frames whose page went: the selection in one of them forgotten, the page's own world's id too."""
+        for f in gone:
+            if f["main"]:
+                tab.design_ctx = None
+            sel = tab.design_sel
+            if sel is not None and (sel["session"], sel["ctx"]) == (f["session"], f["ctx"]):
+                tab.design_sel = None
+
+    def _design_frame_url(self, tab: Tab, f: dict) -> None:
+        """An iframe's address, which its changes are kept by: read from its frame, then the frame told the mode."""
+        cdp = self.chrome.conn
+        if cdp is None:
+            return
         try:
-            self._design_doc(cdp, tab)
-            ids = cdp.call("DOM.pushNodesByBackendIdsToFrontend", {"backendNodeIds": [node]}, tab.session)["nodeIds"]
-            cdp.call("CSS.forcePseudoState", {"nodeId": ids[0], "forcedPseudoClasses": states}, tab.session)
+            got = cdp.call("Runtime.evaluate", {"expression": "location.href", "contextId": f["ctx"], "returnByValue": True},
+                           f["session"])
+            f["url"] = str((got.get("result") or {}).get("value") or "")
+        except BrowserError:
+            return
+        self._publish()
+
+    def _design_fkey(self, tab: Tab, f: dict) -> Optional[str]:
+        """What a frame's changes are kept by: the page's site for the page's own frame (as before it loads again),
+        an iframe's address without its fragment for an iframe; None for one whose address is not read yet."""
+        if f["main"]:
+            return "page " + _origin(tab.url)
+        return "frame " + f["url"].split("#")[0] if f.get("url") else None
+
+    def _design_frames_of(self, tab: Tab) -> List[dict]:
+        """The frames of `tab` the mode's script runs in now: of its session, and of its frames of other sites."""
+        sessions = {tab.session, *tab.frames.values()}
+        return [f for f in list(tab.design_frames.values()) if f["session"] in sessions]
+
+    def _design_frame(self, tab: Tab, session: str, ctx: Any) -> Optional[dict]:
+        return tab.design_frames.get((session, ctx))
+
+    def _design_force(self, cdp: Cdp, tab: Tab, session: str, node: int, states: List[str]) -> None:
+        """The element `node` (of `session`) shown as in `states` (hover, focus, active) whatever the pointer does, as
+        DevTools' "force state" does -- none: as it is. Kept by session and node (`design_pins`), to let go of."""
+        try:
+            self._design_doc(cdp, tab, session)
+            ids = cdp.call("DOM.pushNodesByBackendIdsToFrontend", {"backendNodeIds": [node]}, session)["nodeIds"]
+            cdp.call("CSS.forcePseudoState", {"nodeId": ids[0], "forcedPseudoClasses": states}, session)
         except (BrowserError, KeyError, IndexError):
             return
         if states:
-            tab.design_pins[node] = states
+            tab.design_pins[(session, node)] = states
         else:
-            tab.design_pins.pop(node, None)
+            tab.design_pins.pop((session, node), None)
 
     @staticmethod
-    def _design_doc(cdp: Cdp, tab: Tab) -> None:
-        """The page's document asked of Chrome, which its nodes' ids need -- once per page: asked again, Chrome lets go
+    def _design_doc(cdp: Cdp, tab: Tab, session: str) -> None:
+        """A session's document asked of Chrome, which its nodes' ids need -- once per page: asked again, Chrome lets go
         of every state held on its elements (`_design_force`)."""
-        if tab.design_doc != tab.design_ctx:
-            cdp.call("DOM.getDocument", {"depth": 0}, tab.session)
-            tab.design_doc = tab.design_ctx
+        if session not in tab.design_docs:
+            cdp.call("DOM.getDocument", {"depth": 0}, session)
+            tab.design_docs.add(session)
 
     def _design_release(self, cdp: Cdp, tab: Tab) -> None:
-        """Every state held on `tab`'s page let go."""
-        for node in list(tab.design_pins):
-            self._design_force(cdp, tab, node, [])
+        """Every state held on `tab`'s page, in any of its frames, let go."""
+        for session, node in list(tab.design_pins):
+            self._design_force(cdp, tab, session, node, [])
         tab.design_pins = {}
 
-    def _design_hold(self, cdp: Cdp, tab: Tab) -> None:
-        """What the pointer is over held as hovered -- the element and all it is in, as a hover is -- before the mode's
-        cover takes the pointer from the page: a menu that opens on hover stays open, to be changed."""
-        if tab.design_ctx is None:
-            return
+    def _design_hold(self, cdp: Cdp, tab: Tab, f: dict) -> None:
+        """What the pointer is over in frame `f` held as hovered -- the element and all it is in, as a hover is --
+        before the mode's cover takes the pointer from the page: a menu that opens on hover stays open, to be changed."""
+        s = f["session"]
         try:
-            chain = cdp.call("Runtime.evaluate", {"expression": "__agDesignUI.chain()", "contextId": tab.design_ctx},
-                             tab.session)["result"].get("objectId")
+            chain = cdp.call("Runtime.evaluate", {"expression": "__agDesignUI.chain()", "contextId": f["ctx"]},
+                             s)["result"].get("objectId")
             if not chain:
                 return
-            for p in cdp.call("Runtime.getProperties", {"objectId": chain, "ownProperties": True}, tab.session)["result"]:
+            for p in cdp.call("Runtime.getProperties", {"objectId": chain, "ownProperties": True}, s)["result"]:
                 obj = (p.get("value") or {}).get("objectId")
                 if not obj or not str(p.get("name", "")).isdigit():
                     continue
-                node = cdp.call("DOM.describeNode", {"objectId": obj}, tab.session)["node"]["backendNodeId"]
-                self._design_force(cdp, tab, node, sorted({*tab.design_pins.get(node, []), "hover"}))
+                node = cdp.call("DOM.describeNode", {"objectId": obj}, s)["node"]["backendNodeId"]
+                self._design_force(cdp, tab, s, node, sorted({*tab.design_pins.get((s, node), []), "hover"}))
         except (BrowserError, KeyError):
             pass
 
-    def _design_toggle(self, tab: Tab) -> None:
-        """The mode turned on or off by its key, the pointer where it is: on, what it is over held as hovered."""
+    def _design_resend(self, tab: Tab) -> None:
+        """Every frame of `tab` told the mode's state again at the next `_design_push`."""
+        for f in tab.design_frames.values():
+            f["sent"] = ""
+        tab.design_sent = ""
+
+    def _design_toggle(self, tab: Tab, f: dict) -> None:
+        """The mode turned on or off by its key, pressed in frame `f`, the pointer where it is: on, what it is over in
+        that frame held as hovered."""
         on = not self.designing
         self.set_design(on)
         cdp = self.chrome.conn
         if on and cdp is not None:
-            end = time.time() + 2
-            while tab.design_ctx is None and time.time() < end:
-                time.sleep(0.02)
-            self._design_hold(cdp, tab)
-            tab.design_sent = ""
+            self._design_hold(cdp, tab, f)
+            self._design_resend(tab)
             self._publish()
 
-    def _design_pin(self, tab: Tab, n: int, state: str) -> None:
+    def _design_pin(self, tab: Tab, f: dict, n: int, state: str) -> None:
         """A state of the selected element held, or let go (the panel's :hover, :focus, :active): its rules are then
         those of that state, told its script again -- a change made now goes to the rule of the state."""
         cdp, sel = self.chrome.conn, tab.design_sel
-        if cdp is None or sel is None or sel["n"] != n or state not in ("hover", "focus", "active"):
+        if cdp is None or not self._design_is_sel(sel, f, n) or state not in ("hover", "focus", "active"):
             return
-        states = set(tab.design_pins.get(sel["node"], []))
+        key = (sel["session"], sel["node"])
+        states = set(tab.design_pins.get(key, []))
         states.symmetric_difference_update({state})
-        self._design_force(cdp, tab, sel["node"], sorted(states))
-        self._design_select(tab, n)
-        tab.design_sent = ""
+        self._design_force(cdp, tab, sel["session"], sel["node"], sorted(states))
+        self._design_select(tab, f, n)
+        self._design_resend(tab)
         self._publish()
 
     def _design_install(self, cdp: Cdp, tab: Tab) -> None:
-        """The mode's script and its binding in `tab`'s pages, this one and those it goes to, and the page's
-        stylesheets told as they come (CSS.enable: where a rule is from). Once per page target."""
-        if tab.design_in or tab.unloaded:
+        """The mode's script and its binding in `tab`'s frames -- its own session's (the page and its iframes of the
+        same site) and each frame of another site's, those it goes to too -- and their stylesheets told as they come
+        (CSS.enable: where a rule is from). Once per session."""
+        if tab.unloaded:
             return
-        tab.design_in = True
-        for method, params in (
+        for s in [tab.session, *list(tab.frames.values())]:
+            if s in tab.design_in:
+                continue
+            tab.design_in.add(s)
+            steps = ((("DOM.enable", {}), ("Runtime.enable", {})) if s != tab.session else ()) + (
                 ("CSS.enable", {}),
                 ("Runtime.addBinding", {"name": browser_design.DESIGN_BINDING,
                                         "executionContextName": browser_design.DESIGN_WORLD}),
                 ("Page.addScriptToEvaluateOnNewDocument", {"source": browser_design.DESIGN_JS,
                                                            "worldName": browser_design.DESIGN_WORLD,
-                                                           "runImmediately": True})):
-            try:
-                cdp.call(method, params, tab.session)
-            except CdpError:
-                tab.design_in = False
+                                                           "runImmediately": True}))
+            for method, params in steps:
+                try:
+                    cdp.call(method, params, s)
+                except CdpError:
+                    if method not in ("DOM.enable", "Runtime.enable"):
+                        tab.design_in.discard(s)
 
-    def _design_live(self, tab: Tab) -> List[dict]:
-        """The changes drawn in `tab`'s page: those made in the tab, on the site it shows now."""
-        origin = _origin(tab.url)
+    def _design_live(self, tab: Tab, fkey: Optional[str]) -> List[dict]:
+        """The changes drawn in one of `tab`'s frames (`_design_fkey`): those made in it, in the tab."""
         with self.lock:
-            return [c for c in self.design_changes if c["tab"] == tab.id and c["origin"] == origin]
+            return [c for c in self.design_changes if c["tab"] == tab.id and c["frame"] == fkey]
 
     def _design_push(self) -> None:
-        """The mode, on or off, and the changes live in the shown tab's page told its script, when they changed (from
-        `_publish`; a new page's script as its world is made). A tab shown while the mode is on, or that has changes,
-        without the script yet: given it first."""
+        """The mode, on or off, and the changes live in each frame of the shown tab told that frame's script, when they
+        changed (from `_publish`; a new frame's script as its world is made) -- with whether it is the page's own frame
+        (the one that says how to begin) and whether the selection is in another frame. A frame of the tab without the
+        script yet, while the mode is on or the tab has changes: given it first."""
         cdp = self.chrome.conn
         if cdp is None or not cdp.alive:
             return
         with self.lock:
             tab = self.tabs[self.active] if self.tabs and not self.tabs[self.active].unloaded else None
             on = self.designing
+            any_live = tab is not None and any(c["tab"] == tab.id for c in self.design_changes)
         if tab is None:
             return
-        live = self._design_live(tab)
-        if tab.design_ctx is None:
-            if (on or live) and not tab.design_in:
-                self.chrome.later(lambda: self._design_install(cdp, tab))
-            return
-        js = json.dumps({"on": on, "held": len(tab.design_pins),
-                         "changes": [{k: c.get(k) for k in DESIGN_PAGE_KEYS} for c in live]})
-        if js == tab.design_sent:
-            return
-        tab.design_sent = js
-        cdp.post("Runtime.evaluate", {"expression": f"window.__agDesignUI && window.__agDesignUI.set({js})",
-                                      "contextId": tab.design_ctx}, tab.session)
+        if (on or any_live) and not {tab.session, *tab.frames.values()} <= tab.design_in:
+            self.chrome.later(lambda: self._design_install(cdp, tab))
+        sel = tab.design_sel
+        for f in self._design_frames_of(tab):
+            fkey = self._design_fkey(tab, f)
+            if fkey is None:
+                continue
+            live = self._design_live(tab, fkey)
+            js = json.dumps({"on": on, "held": len(tab.design_pins), "top": f["main"],
+                             "elsewhere": sel is not None and (sel["session"], sel["ctx"]) != (f["session"], f["ctx"]),
+                             "changes": [{k: c.get(k) for k in DESIGN_PAGE_KEYS} for c in live]})
+            if js == f["sent"]:
+                continue
+            f["sent"] = js
+            if f["main"]:
+                tab.design_sent = js
+            cdp.post("Runtime.evaluate", {"expression": f"window.__agDesignUI && window.__agDesignUI.set({js})",
+                                          "contextId": f["ctx"]}, f["session"])
 
     def _design_left(self, tab: Tab) -> None:
         """`tab` went to another page (or loaded its own again): the changes sent the agent are no longer drawn over it
@@ -3762,129 +3867,152 @@ class Browser:
             self.design_changes = [c for c in self.design_changes if not (c["sent"] and c["tab"] == tab.id)]
         tab.design_sel, tab.design_pins = None, {}
 
-    def _design_said(self, tab: Tab, params: dict) -> None:
-        """What the mode's script told (its binding): the user left the mode, undid a change, selected an element, or
-        changed one -- while the mode is on, in the tab shown."""
+    @staticmethod
+    def _design_is_sel(sel: Optional[dict], f: dict, n: Any) -> bool:
+        """Whether the script's selection `n` of frame `f` is the one kept."""
+        return sel is not None and (sel["session"], sel["ctx"]) == (f["session"], f["ctx"]) and sel["n"] == n
+
+    def _design_said(self, tab: Tab, params: dict, session: str) -> None:
+        """What the mode's script told (its binding), from one of the tab's frames: the user left the mode, undid a
+        change, selected an element or let go of it, or changed one -- while the mode is on, in the tab shown."""
         try:
             x = json.loads(params.get("payload") or "{}")
         except ValueError:
             return
+        f = self._design_frame(tab, session, params.get("executionContextId"))
         with self.lock:
             shown = bool(self.tabs) and self.tabs[self.active] is tab
             on = self.designing
-        if not shown or not isinstance(x, dict):
+        if f is None or not shown or not isinstance(x, dict):
             return
         t = x.get("t")
         if t == "toggle":                                # its key: also while the mode is off
-            return self.chrome.later(lambda: self._design_toggle(tab))
+            return self.chrome.later(lambda: self._design_toggle(tab, f))
         if not on:
             return
         if t == "release":
-            self.chrome.later(lambda: (self._design_release(self.chrome.conn, tab), setattr(tab, "design_sent", ""),
-                                       self._design_select(tab, (tab.design_sel or {}).get("n", -1)), self._publish()))
+            def release() -> None:
+                self._design_release(self.chrome.conn, tab)
+                self._design_resend(tab)
+                sel = tab.design_sel
+                if sel is not None and (sel["session"], sel["ctx"]) == (f["session"], f["ctx"]):
+                    self._design_select(tab, f, sel["n"])
+                self._publish()
+            self.chrome.later(release)
         elif t == "pin" and isinstance(x.get("n"), int):
-            self.chrome.later(lambda: self._design_pin(tab, x["n"], str(x.get("state") or "")))
+            self.chrome.later(lambda: self._design_pin(tab, f, x["n"], str(x.get("state") or "")))
         elif t == "leave":
             self.chrome.later(lambda: self.set_design(False))
         elif t == "undo":
             self.chrome.later(self.design_undo)
         elif t == "select" and isinstance(x.get("n"), int):
-            self.chrome.later(lambda: self._design_select(tab, x["n"]))
+            self.chrome.later(lambda: self._design_select(tab, f, x["n"]))
+        elif t == "deselect":
+            if self._design_is_sel(tab.design_sel, f, x.get("n")):
+                tab.design_sel = None
+                self.chrome.later(self._publish)
         elif t == "change":
-            self.chrome.later(lambda: self._design_change(tab, x))
+            self.chrome.later(lambda: self._design_change(tab, f, x))
         elif t == "text":
-            self.chrome.later(lambda: self._design_text(tab, x))
+            self.chrome.later(lambda: self._design_text(tab, f, x))
         elif t == "move":
-            self.chrome.later(lambda: self._design_move(tab, x))
+            self.chrome.later(lambda: self._design_move(tab, f, x))
 
-    def _design_select(self, tab: Tab, n: int) -> None:
-        """The element the user selected (the script's `n`th selection): what it is called, where it is in the page,
-        the components that draw it and the rules that style it, kept for the changes made to it (`design_sel`) -- and
-        its script answered which rule each property's change goes to (design.targets)."""
-        cdp, ctx = self.chrome.conn, tab.design_ctx
-        if cdp is None or ctx is None:
+    def _design_select(self, tab: Tab, f: dict, n: int) -> None:
+        """The element the user selected (frame `f`'s script's `n`th selection): what it is called, where it is in its
+        frame, the components that draw it and the rules that style it, kept for the changes made to it
+        (`design_sel`) -- and its script answered which rule each property's change goes to (design.targets). The
+        other frames are told the selection is elsewhere (`_design_push`), and drop theirs."""
+        cdp, s, ctx = self.chrome.conn, f["session"], f["ctx"]
+        if cdp is None:
             return
         try:
-            got = cdp.call("Runtime.evaluate", {"expression": f"__agDesignUI.selOf({int(n)})", "contextId": ctx}, tab.session)
+            got = cdp.call("Runtime.evaluate", {"expression": f"__agDesignUI.selOf({int(n)})", "contextId": ctx}, s)
             obj = (got.get("result") or {}).get("objectId")
             if not obj:
                 return                                   # (another selected since)
-            self._design_doc(cdp, tab)
-            node_id = cdp.call("DOM.requestNode", {"objectId": obj}, tab.session)["nodeId"]
-            matched = cdp.call("CSS.getMatchedStylesForNode", {"nodeId": node_id}, tab.session)
-            node = cdp.call("DOM.describeNode", {"objectId": obj}, tab.session)["node"]["backendNodeId"]
+            self._design_doc(cdp, tab, s)
+            node_id = cdp.call("DOM.requestNode", {"objectId": obj}, s)["nodeId"]
+            matched = cdp.call("CSS.getMatchedStylesForNode", {"nodeId": node_id}, s)
+            node = cdp.call("DOM.describeNode", {"objectId": obj}, s)["node"]["backendNodeId"]
             info = cdp.call("Runtime.callFunctionOn", {"objectId": obj, "returnByValue": True,
                                                        "functionDeclaration": f"function () {{ return ({PICK_JS})(this, 0); }}"},
-                            tab.session)["result"]["value"]
-            role, name = self._ax(cdp, tab, node)
+                            s)["result"]["value"]
+            role, name = self._ax(cdp, _Session(s), node)
         except (BrowserError, KeyError, TypeError):
             return
+        if not f["main"] and not f.get("url"):
+            self._design_frame_url(tab, f)
         found = browser_design.targets(matched)
         role = role if role not in ("", "generic", "none") else info["tag"]
         label = _named(role, name or info.get("text", "")[:80])
-        tab.design_sel = {"n": n, "node": node, "path": info.get("selector") or info["tag"], "label": label,
-                          "component": self._design_component(cdp, tab, node), "rules": found["rules"]}
+        tab.design_sel = {"n": n, "node": node, "session": s, "ctx": ctx, "main": f["main"],
+                          "fkey": self._design_fkey(tab, f), "url": tab.url if f["main"] else f.get("url", ""),
+                          "path": info.get("selector") or info["tag"], "label": label,
+                          "component": self._design_component(cdp, s, node), "rules": found["rules"]}
         answer = {"n": n, "label": label, "targets": found["targets"], "primary": found["primary"],
-                  "pins": tab.design_pins.get(node, []),
+                  "pins": tab.design_pins.get((s, node), []),
                   "rules": [{"selector": r["selector"], "wraps": r["wraps"]} for r in found["rules"]]}
         cdp.post("Runtime.evaluate", {"expression": f"window.__agDesignUI && window.__agDesignUI.matched({json.dumps(answer)})",
-                                      "contextId": ctx}, tab.session)
+                                      "contextId": ctx}, s)
+        self._publish()
 
     @staticmethod
-    def _design_component(cdp: Cdp, tab: Tab, node: int) -> List[str]:
+    def _design_component(cdp: Cdp, session: str, node: int) -> List[str]:
         """The components that draw the element, innermost first, as its framework names them (design.COMPONENT_JS:
-        read in the page's own world, where its framework's marks are)."""
+        read in its frame's own world, where its framework's marks are)."""
         try:
-            obj = cdp.call("DOM.resolveNode", {"backendNodeId": node}, tab.session)["object"]["objectId"]
+            obj = cdp.call("DOM.resolveNode", {"backendNodeId": node}, session)["object"]["objectId"]
             got = cdp.call("Runtime.callFunctionOn", {
                 "objectId": obj, "returnByValue": True,
-                "functionDeclaration": f"function () {{ return ({browser_design.COMPONENT_JS})(this); }}"}, tab.session)
+                "functionDeclaration": f"function () {{ return ({browser_design.COMPONENT_JS})(this); }}"}, session)
             value = (got.get("result") or {}).get("value")
             return [str(v)[:200] for v in value[:4]] if isinstance(value, list) else []
         except (BrowserError, KeyError, TypeError):
             return []
 
-    def _design_where(self, cdp: Cdp, tab: Tab, rule: dict) -> dict:
+    def _design_where(self, cdp: Cdp, tab: Tab, f: dict, rule: dict) -> dict:
         """Where a rule is from (design.where): its sheet as Chrome told of it, the element that holds the sheet, its
-        source map."""
+        source map -- in frame `f`'s session."""
+        s, key = f["session"], (f["session"], rule["sheet"])
         end = time.time() + 0.5
-        while rule["sheet"] not in tab.sheets and time.time() < end:   # (told as CSS.enable is answered: a moment)
+        while key not in tab.sheets and time.time() < end:   # (told as CSS.enable is answered: a moment)
             time.sleep(0.02)
-        header = tab.sheets.get(rule["sheet"]) or {}
+        header = tab.sheets.get(key) or {}
         attrs: Dict[str, str] = {}
         if header.get("ownerNode"):
             try:
-                a = cdp.call("DOM.describeNode", {"backendNodeId": header["ownerNode"]}, tab.session)["node"].get("attributes") or []
+                a = cdp.call("DOM.describeNode", {"backendNodeId": header["ownerNode"]}, s)["node"].get("attributes") or []
                 attrs = dict(zip(a[0::2], a[1::2]))
             except (BrowserError, KeyError):
                 pass
-        return browser_design.where(rule, header, attrs, self._design_map(cdp, tab, header))
+        return browser_design.where(rule, header, attrs, self._design_map(cdp, tab, f, header))
 
-    def _design_map(self, cdp: Cdp, tab: Tab, header: dict) -> Optional["browser_design.SourceMap"]:
-        """A stylesheet's source map, read once: given in its own address, else fetched by the page (it is the page's
-        own file); None if it has none or it can't be read."""
+    def _design_map(self, cdp: Cdp, tab: Tab, f: dict, header: dict) -> Optional["browser_design.SourceMap"]:
+        """A stylesheet's source map, read once: given in its own address, else fetched by its frame (it is the
+        frame's own file); None if it has none or it can't be read."""
         url = str(header.get("sourceMapURL") or "")
         if not url:
             return None
         if url in tab.maps:
             return tab.maps[url]
-        base = str(header.get("sourceURL") or tab.url)
+        base = str(header.get("sourceURL") or (tab.url if f["main"] else f.get("url")) or tab.url)
         text = browser_design.inline_map(url)
         try:
-            if text is None and tab.design_ctx is not None:
+            if text is None:
                 full = urllib.parse.urljoin(base, url)
                 base = full
                 js = (f"fetch({json.dumps(full)}).then((r) => (r.ok ? r.text() : '')).then((t) => "
                       f"(t.length > {browser_design.MAX_MAP} ? '' : t)).catch(() => '')")
-                got = cdp.call("Runtime.evaluate", {"expression": js, "contextId": tab.design_ctx, "awaitPromise": True,
-                                                    "returnByValue": True}, tab.session, timeout=5)
+                got = cdp.call("Runtime.evaluate", {"expression": js, "contextId": f["ctx"], "awaitPromise": True,
+                                                    "returnByValue": True}, f["session"], timeout=5)
                 text = (got.get("result") or {}).get("value") or None
             tab.maps[url] = browser_design.SourceMap(text, base) if text else None
         except (BrowserError, ValueError, KeyError, TypeError):
             tab.maps[url] = None
         return tab.maps[url]
 
-    def _design_change(self, tab: Tab, x: dict) -> None:
+    def _design_change(self, tab: Tab, f: dict, x: dict) -> None:
         """A property of the selected element changed (its gesture over): kept as a change in the rule the script was
         told it goes to (`_design_select`), or on the element alone. Only what the mode changes (design.PROPS), a
         value that is one declaration's."""
@@ -3892,7 +4020,7 @@ class Browser:
         prop = str(x.get("prop") or "")
         after = " ".join(str(x.get("value") or "").split())
         before = " ".join(str(x.get("before") or "").split())[:browser_design.MAX_VALUE]
-        if cdp is None or sel is None or x.get("n") != sel["n"] or prop not in browser_design.PROPS or not after \
+        if cdp is None or not self._design_is_sel(sel, f, x.get("n")) or prop not in browser_design.PROPS or not after \
                 or len(after) > browser_design.MAX_VALUE or re.search(r"[{};<>]", after):
             return
         # its rule: the one the script drew the change in, by its selector and what it is inside -- one of those that
@@ -3903,7 +4031,7 @@ class Browser:
             return
         if rule is not None:
             if "where" not in rule:
-                rule["where"] = self._design_where(cdp, tab, rule)
+                rule["where"] = self._design_where(cdp, tab, f, rule)
             count = x.get("count")
             place = {"scope": "rule", "selector": rule["selector"], "wraps": rule["wraps"], "mark": None,
                      "declared": rule["declared"].get(prop, ""), "where": rule["where"],
@@ -3917,22 +4045,22 @@ class Browser:
             key = ("element", mark, prop)
         self._design_keep(tab, sel, key, {"kind": "style", "prop": prop, "before": before, "after": after, **place})
 
-    def _design_text(self, tab: Tab, x: dict) -> None:
+    def _design_text(self, tab: Tab, f: dict, x: dict) -> None:
         """The selected element's text rewritten."""
         sel = tab.design_sel
         before, after = (str(x.get(k) or "")[:browser_design.MAX_TEXT] for k in ("before", "after"))
-        if sel is None or x.get("n") != sel["n"] or not after.strip():
+        if not self._design_is_sel(sel, f, x.get("n")) or not after.strip():
             return
         self._design_keep(tab, sel, ("text", sel["path"]), {"kind": "text", "prop": "text", "scope": "element", "selector": "",
                                                             "wraps": [], "mark": None, "before": before, "after": after})
 
-    def _design_move(self, tab: Tab, x: dict) -> None:
+    def _design_move(self, tab: Tab, f: dict, x: dict) -> None:
         """The selected element dragged to another place among its parent's elements: from `from` to `to` (from 0), of
         `count`, between `prev` and `next` now."""
         sel = tab.design_sel
         mark = str(x.get("mark") or "")
         places = [x.get(k) for k in ("from", "to", "count")]
-        if sel is None or x.get("n") != sel["n"] or not re.fullmatch(r"m[a-z0-9]{1,12}", mark) \
+        if not self._design_is_sel(sel, f, x.get("n")) or not re.fullmatch(r"m[a-z0-9]{1,12}", mark) \
                 or any(not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 10_000 for v in places):
             return
         was, to, count = places
@@ -3942,11 +4070,13 @@ class Browser:
             **{k: str(x.get(k) or "")[:120] for k in ("prev", "next", "parent")}})
 
     def _design_keep(self, tab: Tab, sel: dict, key: tuple, change: dict) -> None:
-        """A change kept: one of the same thing not sent yet takes its new value -- gone if that is the value it began
-        with -- else a new one, d1, d2, ... The oldest are dropped past design.KEEP."""
-        origin = _origin(tab.url)
+        """A change kept, by the frame it is in: one of the same thing not sent yet takes its new value -- gone if that
+        is the value it began with -- else a new one, d1, d2, ... The oldest are dropped past design.KEEP."""
+        fkey = sel["fkey"]
+        if fkey is None:
+            return
         with self.lock:
-            had = next((c for c in self.design_changes if not c["sent"] and c["tab"] == tab.id and c["origin"] == origin
+            had = next((c for c in self.design_changes if not c["sent"] and c["tab"] == tab.id and c["frame"] == fkey
                         and c["key"] == key), None)
             if had is not None:
                 if change["after"] == had["before"]:
@@ -3955,8 +4085,9 @@ class Browser:
                     had.update({k: change[k] for k in ("after", "count", "to", "prev", "next") if change.get(k) is not None})
             elif change["after"] != change["before"]:
                 self.design_n += 1
-                self.design_changes.append({"id": f"d{self.design_n}", "key": key, "tab": tab.id, "origin": origin,
-                                            "url": tab.url, "path": sel["path"], "label": sel["label"],
+                self.design_changes.append({"id": f"d{self.design_n}", "key": key, "tab": tab.id, "frame": fkey,
+                                            "url": sel["url"], "page": "" if sel["main"] else tab.url,
+                                            "path": sel["path"], "label": sel["label"],
                                             "component": sel["component"], "sent": False, "image": None, **change})
                 del self.design_changes[:-browser_design.KEEP]
         self._publish()
@@ -4013,41 +4144,55 @@ class Browser:
 
     def _design_pictures(self, pending: List[dict]) -> None:
         """A picture of each changed element as it looks now, with the changes on and the mode's own marks out of the
-        way: of those in the page shown (one elsewhere has none)."""
+        way, in whichever frame of the page shown it is (one elsewhere has none): its box from its frame's session --
+        the page's coordinates for a frame of the page's own session, its frame's for a frame of another site, moved
+        by where that frame is (`offset`)."""
         cdp = self.chrome.conn
         with self.lock:
             tab = self.tabs[self.active] if self.tabs and not self.tabs[self.active].unloaded else None
-        if cdp is None or tab is None or tab.design_ctx is None:
+        if cdp is None or tab is None:
             return
-        ctx, origin, done = tab.design_ctx, _origin(tab.url), {}
+        frames = {self._design_fkey(tab, f): f for f in self._design_frames_of(tab)}
+        frames.pop(None, None)
+        if not frames:
+            return
 
-        def said(js: str, by_value: bool = False) -> dict:
-            return cdp.call("Runtime.evaluate", {"expression": js, "contextId": ctx, "returnByValue": by_value},
-                            tab.session).get("result") or {}
+        def said(f: dict, js: str) -> dict:
+            return cdp.call("Runtime.evaluate", {"expression": js, "contextId": f["ctx"]}, f["session"]).get("result") or {}
+        for f in frames.values():
+            _quietly(lambda f=f: said(f, "__agDesignUI.veil(true)"))
         try:
-            said("__agDesignUI.veil(true)")
+            m = cdp.call("Page.getLayoutMetrics", {}, tab.session)
+            v = m.get("cssLayoutViewport") or m.get("layoutViewport") or {}
+            vw, vh = float(v.get("clientWidth") or 1e6), float(v.get("clientHeight") or 1e6)
+            done: Dict[tuple, Optional[str]] = {}
             for c in pending:
-                if c["tab"] != tab.id or c["origin"] != origin:
+                f = frames.get(c.get("frame")) if c["tab"] == tab.id else None
+                if f is None:
                     continue
-                if c["path"] not in done:
-                    done[c["path"]] = None
+                k = (c["frame"], c["path"])
+                if k not in done:
+                    done[k] = None
                     at = json.dumps({"mark": c.get("mark"), "path": c["path"]})
-                    box = said(f"(() => {{ const e = __agDesignUI.find({at}); if (!e) return null; const r = "
-                               "e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height, innerWidth, innerHeight]; })()",
-                               by_value=True).get("value")
-                    if isinstance(box, list) and len(box) == 6 and box[2] > 0 and box[3] > 0:
-                        x, y = max(0.0, box[0] - 8), max(0.0, box[1] - 8)
-                        w, h = min(box[2] + 16, box[4]), min(box[3] + 16, box[5])
-                        done[c["path"]] = _save_png(cdp.call("Page.captureScreenshot", {
-                            "format": "png", "clip": _clip(cdp, tab, x, y, w, h)}, tab.session)["data"])
-                c["image"] = done[c["path"]]
+                    obj = said(f, f"__agDesignUI.find({at})").get("objectId")
+                    quads = cdp.call("DOM.getContentQuads", {"objectId": obj}, f["session"]).get("quads") if obj else None
+                    if quads:
+                        xs, ys = quads[0][0::2], quads[0][1::2]
+                        ox = oy = 0.0
+                        if f["session"] != tab.session:
+                            ft = self.frame_tab(next((t for t, s in tab.frames.items() if s == f["session"]), ""))
+                            ox, oy = self.offset(cdp, ft) if ft is not None else (0.0, 0.0)
+                        x0, y0 = max(0.0, min(xs) + ox - 8), max(0.0, min(ys) + oy - 8)
+                        x1, y1 = min(vw, max(xs) + ox + 8), min(vh, max(ys) + oy + 8)
+                        if x1 - x0 > 1 and y1 - y0 > 1:
+                            done[k] = _save_png(cdp.call("Page.captureScreenshot", {
+                                "format": "png", "clip": _clip(cdp, tab, x0, y0, x1 - x0, y1 - y0)}, tab.session)["data"])
+                c["image"] = done[k]
         except (BrowserError, KeyError, ValueError):
             pass
         finally:
-            try:
-                said("__agDesignUI.veil(false)")
-            except BrowserError:
-                pass
+            for f in frames.values():
+                _quietly(lambda f=f: said(f, "__agDesignUI.veil(false)"))
 
     def _cue_said(self, tab: Tab, params: dict) -> None:
         """What CUES_JS told: the Area the user drew; or what they did in the page, for the agent (`note`), as `input`
