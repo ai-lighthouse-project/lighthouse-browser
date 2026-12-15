@@ -191,8 +191,9 @@ WATCH_ENDED = "watch_ended"  # its agent: `wakes`, Lighthouse 1.12) or ended by 
 WAIT_UNMET = "wait_unmet"   # a background wait or watch ended unmet -- failed, stalled, its time up, its tab closed, the
                             # user's x: it wakes its agent
 WAIT_NOTE = "wait_note"     # ... its note while it runs (`notify`): it wakes its agent
-DESIGN_PAGE_KEYS = ("id", "kind", "scope", "selector", "wraps", "mark", "path", "prop", "before", "after", "from", "to")   # of a design
-                            # change, what its page's script is given to draw it (design.py)
+DESIGN_PAGE_KEYS = ("id", "kind", "scope", "selector", "wraps", "mark", "path", "prop", "before", "after", "from", "to",
+                    "html_before", "html_after")   # of a design change, what its page's script is given to draw it
+                                                   # (design.py)
 DESIGN_EVENTS = frozenset({"Runtime.bindingCalled", "CSS.styleSheetAdded", "CSS.styleSheetRemoved",
                            "Runtime.executionContextCreated", "Runtime.executionContextDestroyed",
                            "Runtime.executionContextsCleared"})   # what design mode hears of a tab's frames
@@ -4187,15 +4188,19 @@ class Browser:
         self._design_keep(tab, sel, key, {"kind": "style", "prop": prop, "before": before, "after": after, **place})
 
     def _design_text(self, tab: Tab, f: dict, x: dict) -> None:
-        """The selected element's text rewritten."""
+        """The selected element's text rewritten -- with its markup before and after where its words have elements of
+        their own (bold, a link), for the page to draw it again as it was edited, those kept."""
         sel = tab.design_sel
         before, after = (str(x.get(k) or "")[:browser_design.MAX_TEXT] for k in ("before", "after"))
         if not self._design_is_sel(sel, f, x.get("n")):
             return
         if not after.strip():                            # its text deleted
             after = ""
+        html = [x.get(k) for k in ("html_before", "html_after")]
+        markup = {"html_before": html[0], "html_after": html[1]} \
+            if all(isinstance(h, str) and len(h) <= browser_design.MAX_HTML for h in html) else {}
         self._design_keep(tab, sel, ("text", sel["path"]), {"kind": "text", "prop": "text", "scope": "element", "selector": "",
-                                                            "wraps": [], "mark": None, "before": before, "after": after})
+                                                            "wraps": [], "mark": None, "before": before, "after": after, **markup})
 
     def _design_move(self, tab: Tab, f: dict, x: dict) -> None:
         """The selected element dragged to another place among its parent's elements: from `from` to `to` (from 0), of
@@ -4225,7 +4230,7 @@ class Browser:
                 if change["after"] == had["before"]:
                     self.design_changes.remove(had)
                 else:
-                    had.update({k: change[k] for k in ("after", "count", "to", "prev", "next") if change.get(k) is not None})
+                    had.update({k: change[k] for k in ("after", "count", "to", "prev", "next", "html_after") if change.get(k) is not None})
             elif change["after"] != change["before"]:
                 self.design_n += 1
                 self.design_changes.append({"id": f"d{self.design_n}", "key": key, "tab": tab.id, "frame": fkey,

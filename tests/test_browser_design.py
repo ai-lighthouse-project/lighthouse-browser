@@ -108,12 +108,13 @@ body { margin: 0; font: 16px sans-serif; }
 
 class DesignBase(ChromeBase):
     """Design mode on, in a page, and the tests' ways to use it as the user does."""
+    page = PAGE
 
     def setUp(self):
         super().setUp()
         self.told = []
         self.bs.tell_fn = lambda *a: self.told.append(a)
-        self.text("navigate", url=self.serve("p.html", PAGE))
+        self.text("navigate", url=self.serve("p.html", self.page))
         self.tab = self.b.tab()
         self.b.set_design(True)
         self.assertTrue(self.until(lambda: self.tab.design_ctx is not None and self.tab.design_sent), "the mode's script not there")
@@ -455,6 +456,51 @@ class DesignFramesTest(DesignBase):
         self.b.design_undo()
         self.assertTrue(self.until(lambda: self.in_frame("same", "r1.textContent") == "First row"))
         self.assertEqual(self.changes(), [])
+
+
+RICH = """<!doctype html><title>Rich</title><body style="margin:0;font:16px sans-serif">
+<p id="p" style="margin:20px;width:600px">It separates <strong id="s">apps</strong> from <b>agents</b>, as the <a id="fw" href="#fw">framework</a> says.</p>"""
+
+
+@unittest.skipUnless(browser.available(), "no Chrome here")
+class DesignRichTextTest(DesignBase):
+    """Text whose words have elements of their own -- a paragraph with bold words and a link, as a README's -- rewritten
+    in place: the paragraph edited whole, wherever in it the double click is, its bold words and link kept."""
+    page = RICH
+
+    def test_a_paragraph_with_bold_words_and_a_link_is_rewritten_with_them_kept(self):
+        was = self.js("p.innerHTML")
+        s = self.box("#s")
+        self.click(s["left"] + 5, s["top"] + s["height"] / 2, count=2)   # its bold word: the paragraph it is in
+        self.assertTrue(self.until(lambda: self.js("p.getAttribute('contenteditable')") == "plaintext-only"))
+        self.assertIsNone(self.js("s.getAttribute('contenteditable')"))
+        self.assertTrue(self.js("getSelection().isCollapsed"))   # the caret where it was double-clicked: not all of it
+        self.type("very ")
+        self.assertIn("very ", self.js("p.textContent"))
+        self.press("Escape")                                     # called off: as it was, its bold word and link too
+        self.assertTrue(self.until(lambda: self.js("p.innerHTML") == was and not self.js("p.isContentEditable")))
+        self.assertEqual(self.changes(), [])
+
+        p = self.box("#p")
+        self.click(p["left"] + 10, p["top"] + p["height"] / 2, count=2)   # its own words
+        self.assertTrue(self.until(lambda: self.js("p.isContentEditable")))
+        self.js("(() => { const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); "
+                "getSelection().removeAllRanges(); getSelection().addRange(r); })()")   # (at its end)
+        self.type(" Really.")
+        self.press("Enter")
+        self.assertTrue(self.until(lambda: self.b.design_changes))
+        before = "It separates apps from agents, as the framework says."
+        self.assertEqual(self.changes(), [("d1", "element", "text", before, before + " Really.")])
+        edited = self.js("p.innerHTML")
+        self.assertEqual(edited, was + " Really.")
+        self.assertEqual(self.js("p.isContentEditable"), False)
+
+        # a reload: drawn again with its markup
+        self.text("navigate", url=self.tab.url)
+        self.assertTrue(self.until(lambda: self.js("document.getElementById('p').innerHTML") == edited))
+        self.b.design_reset()                                    # undone: as it was, not flattened to its words
+        self.assertTrue(self.until(lambda: self.js("p.innerHTML") == was))
+        self.assertEqual(self.js("s.textContent + ' ' + fw.textContent"), "apps framework")
 
 
 LIST = """<!doctype html><title>List</title><body style="margin:0;font:16px sans-serif">

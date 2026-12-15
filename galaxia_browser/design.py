@@ -41,6 +41,7 @@ DESIGN_BINDING = "__agDesignSay"    # how it tells the Browser (Runtime.addBindi
 MARK = "data-ag-design"             # the attribute put on an element changed alone: its rule's selector
 MAX_VALUE = 200                     # the most characters of a property's value
 MAX_TEXT = 2_000                    # ... of an element's text, before or after
+MAX_HTML = 20_000                   # ... of its markup, where its words have elements of their own (bold, a link)
 MAX_MAP = 8_000_000                 # the most characters of a source map read
 KEEP = 200                          # the most changes kept, sent or not
 
@@ -390,6 +391,7 @@ DESIGN_JS = r"""(() => {
   if (window.__agDesignUI) return;
   const say = (o) => { try { window.__agDesignSay(JSON.stringify(o)); } catch (e) { /* the binding gone: a page going away */ } };
   const MARK = "data-ag-design";
+  const MAX_HTML = 20000;                 // as design.MAX_HTML
   const SIDES = ["top", "right", "bottom", "left"];
   const UNITLESS = new Set(["line-height", "opacity", "font-weight"]);
   const ROWS = [
@@ -512,12 +514,18 @@ DESIGN_JS = r"""(() => {
       const had = texts.get(c.id);
       const el = had && had.el.isConnected ? had.el : find(c);
       if (!el) continue;
+      if (c.html_after != null) {         // its words' own elements as well: put back only on the very markup it was made
+        if (el.innerHTML === c.html_before || (had && el.innerHTML === had.html_after)) el.innerHTML = c.html_after;
+        if (el.innerHTML === c.html_after) texts.set(c.id, { el, before: c.before, after: c.after, html_before: c.html_before, html_after: c.html_after });
+        continue;
+      }
       if (el.textContent === c.before || (had && el.textContent === had.after)) el.textContent = c.after;
       if (el.textContent === c.after) texts.set(c.id, { el, before: c.before, after: c.after });
     }
     for (const [id, t] of texts) {
       if (live.has(id)) continue;
-      if (t.el.isConnected && t.el.textContent === t.after) t.el.textContent = t.before;
+      if (t.html_after != null) { if (t.el.isConnected && t.el.innerHTML === t.html_after) t.el.innerHTML = t.html_before; }
+      else if (t.el.isConnected && t.el.textContent === t.after) t.el.textContent = t.before;
       texts.delete(id);
     }
     const moved = new Set();
@@ -805,14 +813,35 @@ DESIGN_JS = r"""(() => {
     for (const e of document.elementsFromPoint(x, y)) if (e !== host && e.localName !== "ag-cues") return e;
     return null;
   }
-  const texty = (el) => !!el && el.childNodes.length > 0 && [...el.childNodes].every((n) => n.nodeType === 3 || n.nodeName === "BR") && el.textContent.trim() !== "";
-  function edit(el) {
+  // ---- text rewritten in place: an element of words, theirs with elements of their own (bold, a link) as well
+  const NOT_WORDS = new Set(["img", "svg", "video", "audio", "canvas", "iframe", "object", "embed", "picture", "math", "input",
+    "textarea", "select", "button", "script", "style", "template", "noscript"]);
+  function words(el) {                    // only words in it: text, and inline elements of text (at most 200 of them)
+    if (!el || el.nodeType !== 1 || !el.textContent.trim()) return false;
+    let n = 0;
+    for (const d of el.querySelectorAll("*")) {
+      if (++n > 200 || NOT_WORDS.has(d.localName)) return false;
+      if (d.localName !== "br" && !/^(inline|contents|none)$/.test(getComputedStyle(d).display)) return false;
+    }
+    return true;
+  }
+  function wordsAt(el) {                  // what a double click on `el` rewrites: the run of words it is in, from its
+    if (!words(el)) return null;          // bold word or link out to the paragraph (or the heading, list item, button) of them
+    while (el.parentElement && el.parentElement !== document.body && getComputedStyle(el).display === "inline"
+           && words(el.parentElement)) el = el.parentElement;
+    return el;
+  }
+  const rich = (el) => el.childElementCount > [...el.children].filter((c) => c.localName === "br").length;
+  function edit(el, x, y) {
     select(el);
-    editing = { el, before: el.textContent, had: el.getAttribute("contenteditable"), n: selN };
+    editing = { el, before: el.textContent, html: el.innerHTML, rich: rich(el), had: el.getAttribute("contenteditable"), n: selN };
     el.setAttribute("contenteditable", "plaintext-only");
     cover.style.pointerEvents = "none";
     el.focus({ preventScroll: true });
-    const range = document.createRange(); range.selectNodeContents(el);
+    // a short label's whole text selected, to type over; else the caret where it was double-clicked: no keystroke
+    // takes a paragraph, its bold words and its links all at once
+    let range = editing.rich || editing.before.length > 80 ? document.caretRangeFromPoint(x, y) : null;
+    if (!range || !el.contains(range.startContainer)) { range = document.createRange(); range.selectNodeContents(el); }
     const s = getSelection(); s.removeAllRanges(); s.addRange(range);
     draw();
   }
@@ -824,9 +853,15 @@ DESIGN_JS = r"""(() => {
     if (e.had === null) e.el.removeAttribute("contenteditable"); else e.el.setAttribute("contenteditable", e.had);
     getSelection().removeAllRanges();
     let after = e.el.textContent;
-    if (!keep) { e.el.textContent = e.before; draw(); return; }
+    if (!keep) {                          // as it was, its words' own elements too
+      if (e.rich) { if (e.el.innerHTML !== e.html) e.el.innerHTML = e.html; } else e.el.textContent = e.before;
+      draw(); return;
+    }
     if (!after.trim()) { after = ""; e.el.textContent = ""; }   // its text deleted: a change too (no stray <br> left)
-    if (after !== e.before && e.n === selN) say({ t: "text", n: selN, before: e.before.slice(0, 2000), after: after.slice(0, 2000) });
+    if (after !== e.before && e.n === selN) {
+      const html = e.rich && e.html.length <= MAX_HTML && e.el.innerHTML.length <= MAX_HTML ? { html_before: e.html, html_after: e.el.innerHTML } : {};
+      say({ t: "text", n: selN, before: e.before.slice(0, 2000), after: after.slice(0, 2000), ...html });
+    }
     draw();
   }
   function scroller(el, dx, dy) {
@@ -976,8 +1011,8 @@ DESIGN_JS = r"""(() => {
       if (b && !b.disabled) act(b.dataset.act);
     } else if (type === "dblclick") {
       if (editing || mine(ev) !== cover) return;
-      const el = under(ev.clientX, ev.clientY);
-      if (texty(el)) edit(el);
+      const el = wordsAt(under(ev.clientX, ev.clientY));
+      if (el) edit(el, ev.clientX, ev.clientY);
     } else if (type === "contextmenu") { if (!editing) ev.preventDefault(); }
     else if (type === "mousedown") { if (!editing && mine(ev) === cover) ev.preventDefault(); }
     else if (type === "wheel") {
