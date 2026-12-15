@@ -435,6 +435,27 @@ class DesignFramesTest(DesignBase):
         self.assertTrue(self.until(lambda: (self.tab.design_sel or {}).get("main") is True))
         self.assertTrue(self.until(lambda: self.in_frame("other", "__agDesignUI.selOf(0) === null && !__agDesignUI.told()")))
 
+    def test_an_element_s_text_deleted_in_an_iframe(self):
+        # as Lighthouse's new tab's heading, in the Launcher's panel: its text double-clicked, deleted, kept deleted
+        self.pick_in("same", 12)
+        top = self.box("#same")
+        r = json.loads(self.in_frame("same", "JSON.stringify(r1.getBoundingClientRect())"))
+        self.click(top["left"] + r["left"] + 30, top["top"] + r["top"] + r["height"] / 2, count=2)
+        self.assertTrue(self.until(lambda: self.in_frame("same", "r1.isContentEditable")))
+        self.press("Backspace")                                  # (the whole text selected as the edit starts)
+        self.assertTrue(self.until(lambda: self.in_frame("same", "r1.textContent") == ""))
+        self.press("Enter")
+        self.assertTrue(self.until(lambda: self.b.design_changes))
+        self.assertEqual(self.changes(), [("d1", "element", "text", "First row", "")])
+        self.assertEqual(self.in_frame("same", "r1.textContent + ' ' + r1.isContentEditable"), " false")
+        self.assertEqual(design.what(self.b.design_changes[0]), "text deleted")
+        self.assertIn('text: "First row" → "" (deleted)', "\n".join(design.lines(self.b.design_changes)))
+
+        # undone: its text back
+        self.b.design_undo()
+        self.assertTrue(self.until(lambda: self.in_frame("same", "r1.textContent") == "First row"))
+        self.assertEqual(self.changes(), [])
+
 
 LIST = """<!doctype html><title>List</title><body style="margin:0;font:16px sans-serif">
 <div id="row" style="padding:12px">Folder</div>

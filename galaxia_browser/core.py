@@ -4190,8 +4190,10 @@ class Browser:
         """The selected element's text rewritten."""
         sel = tab.design_sel
         before, after = (str(x.get(k) or "")[:browser_design.MAX_TEXT] for k in ("before", "after"))
-        if not self._design_is_sel(sel, f, x.get("n")) or not after.strip():
+        if not self._design_is_sel(sel, f, x.get("n")):
             return
+        if not after.strip():                            # its text deleted
+            after = ""
         self._design_keep(tab, sel, ("text", sel["path"]), {"kind": "text", "prop": "text", "scope": "element", "selector": "",
                                                             "wraps": [], "mark": None, "before": before, "after": after})
 

@@ -306,6 +306,8 @@ COMPONENT_JS = r"""function (el) {
 def what(change: dict) -> str:
     """A change in a few words, as the Browser's panel lists it."""
     if change.get("kind") == "text":
+        if not change.get("after"):
+            return "text deleted"
         return f"text → {json.dumps(_cut(change.get('after', ''), 60), ensure_ascii=False)}"
     if change.get("kind") == "move":
         return f"moved: place {change.get('before')} → {change.get('after')}"
@@ -356,7 +358,7 @@ def lines(changes: List[dict]) -> List[str]:
         for c in group:
             if c.get("kind") == "text":
                 out.append(f"  [{c['id']}] text: {json.dumps(c.get('before', ''), ensure_ascii=False)} → "
-                           f"{json.dumps(c.get('after', ''), ensure_ascii=False)}")
+                           f"{json.dumps(c.get('after', ''), ensure_ascii=False)}" + ("" if c.get("after") else " (deleted)"))
             elif c.get("kind") == "move":
                 where_now = " and ".join(x for x in (f"after `{c['prev']}`" if c.get("prev") else "",
                                                      f"before `{c['next']}`" if c.get("next") else "") if x)
@@ -821,9 +823,10 @@ DESIGN_JS = r"""(() => {
     cover.style.pointerEvents = "";
     if (e.had === null) e.el.removeAttribute("contenteditable"); else e.el.setAttribute("contenteditable", e.had);
     getSelection().removeAllRanges();
-    const after = e.el.textContent;
-    if (!keep || !after.trim()) e.el.textContent = e.before;
-    else if (after !== e.before && e.n === selN) say({ t: "text", n: selN, before: e.before.slice(0, 2000), after: after.slice(0, 2000) });
+    let after = e.el.textContent;
+    if (!keep) { e.el.textContent = e.before; draw(); return; }
+    if (!after.trim()) { after = ""; e.el.textContent = ""; }   // its text deleted: a change too (no stray <br> left)
+    if (after !== e.before && e.n === selN) say({ t: "text", n: selN, before: e.before.slice(0, 2000), after: after.slice(0, 2000) });
     draw();
   }
   function scroller(el, dx, dy) {
