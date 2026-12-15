@@ -5,7 +5,7 @@
 # (playwright.config.ts).
 #
 # Lighthouse's repository is private: the run checks it out with a read-only deploy key, this repository's secret
-# GALAXIA_DEPLOY_KEY (README.md, "CI"). Without it, the run says so and stops there, passing. By hand (Run workflow),
+# GALAXIA_DEPLOY_KEY (DEVELOPE.md, "CI"). Without it, the run says so and stops there, passing. By hand (Run workflow),
 # Lighthouse's branch, tag or commit to test against can be given; else its default branch.
 #
 # ag, which Lighthouse runs agents with, is part of Lighthouse's repository (since its step 16): installing Lighthouse fetches
@@ -42,7 +42,7 @@ jobs:
         run: |
           set=true
           if [ -z "$KEY" ]; then
-            echo "::notice title=Tests not run: no GALAXIA_DEPLOY_KEY::This repository has no secret GALAXIA_DEPLOY_KEY, so Lighthouse (ai-lighthouse-project/lighthouse, private) can't be checked out and the tests did not run. Add a read-only deploy key to ai-lighthouse-project/lighthouse (Settings > Deploy keys) and its private key here as the Actions secret GALAXIA_DEPLOY_KEY (Settings > Secrets and variables > Actions): README.md, CI."
+            echo "::notice title=Tests not run: no GALAXIA_DEPLOY_KEY::This repository has no secret GALAXIA_DEPLOY_KEY, so Lighthouse (ai-lighthouse-project/lighthouse, private) can't be checked out and the tests did not run. Add a read-only deploy key to ai-lighthouse-project/lighthouse (Settings > Deploy keys) and its private key here as the Actions secret GALAXIA_DEPLOY_KEY (Settings > Secrets and variables > Actions): DEVELOPE.md, CI."
             set=false
           fi
           echo "set=$set" >> "$GITHUB_OUTPUT"
