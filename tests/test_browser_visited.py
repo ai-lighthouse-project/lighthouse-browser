@@ -156,8 +156,8 @@ class SeedTest(Home):
 
 
 class RouteTest(Home):
-    """backend.py's `visited`: for every Browser, no instance named -- its panel's request, as Galaxia hands it the
-    backend (the fake Galaxia)."""
+    """backend.py's `visited`: for every Browser, no instance named -- its panel's request, as Lighthouse hands it the
+    backend (the fake Lighthouse)."""
 
     def test_the_suggestions_asked_and_one_forgotten(self):
         with FakeGalaxia(backend.setup, folder=APP, data=browser.DATA, home=self.home) as fake:

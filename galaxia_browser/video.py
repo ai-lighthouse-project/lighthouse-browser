@@ -48,7 +48,7 @@ START_LOCK = threading.Lock()   # one capture started at a time: the extension's
 LOADING = threading.Lock()      # the extension loaded once in a Chrome: loaded again, it is reloaded, and every
                                 # capturer page then open stops hearing from it
 
-MANIFEST = {"manifest_version": 3, "name": "ag capture", "version": "1.0", "description": "Galaxia's Browser, as video",
+MANIFEST = {"manifest_version": 3, "name": "ag capture", "version": "1.0", "description": "Lighthouse's Browser, as video",
             "permissions": ["tabCapture", "activeTab"], "action": {}, "background": {"service_worker": "worker.js"}}
 
 WORKER = r"""// Its button pressed on a tab (by the platform, Extensions.triggerAction): a stream id for the tab, to the capturer.

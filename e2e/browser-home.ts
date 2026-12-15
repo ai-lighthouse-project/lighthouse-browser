@@ -1,5 +1,5 @@
 // The Browser's panel in its browser tests (browser.spec.ts): its actor and its instance in the test home, its panel
-// and its stream, scripted -- the test home has no Browser, nor a Chrome to run one. Galaxia's helpers (./galaxia: the
+// and its stream, scripted -- the test home has no Browser, nor a Chrome to run one. Lighthouse's helpers (./galaxia: the
 // test home, `test` with its checks, a panel's faked connection) are linked in by playwright.config.ts.
 import type { FrameLocator, Page, Request, Route } from "@playwright/test";
 import { appOrigin, appsListedAs, fakePanelSocket, pageHomeAs } from "./galaxia/test";
@@ -25,7 +25,7 @@ const TASK = 99;
 
 /** The test home's Claude Code actor (CLAUDE) as a Browser's (its session's `role`), the Browser an instance of the
  * app attached to it, the two one task (TASK, as the platform keeps an app and the agent it started) -- in the list's
- * tree, where the page reads it (Galaxia's shipped treeAs: the home, and its group's apps.list, which carries the tree
+ * tree, where the page reads it (Lighthouse's shipped treeAs: the home, and its group's apps.list, which carries the tree
  * too); the home held still from its first, so the platform's own does not replace this one. Every request of its
  * panel's to its backend answered {} unless a test says otherwise (`answer`). */
 export async function browserActors(page: Page) {

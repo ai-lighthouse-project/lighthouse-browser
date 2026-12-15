@@ -2081,7 +2081,7 @@ class WatchTest(ChromeBase):
         self.assertEqual(self.noted, [], "dropped by the agent itself: nothing told it")
 
     def test_the_user_is_notified_of_it_its_tab_linked_and_the_notification_settled_once_it_ends(self):
-        """A watch is for the user: a notification (Galaxia's notices.send) saying who asks and what, its `where` the
+        """A watch is for the user: a notification (Lighthouse's notices.send) saying who asks and what, its `where` the
         tab's own id -- the same tab its answer links -- settled (notices.clear, by its key) however it ends. A
         background wait notifies no one."""
         sent: list = []

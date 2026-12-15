@@ -14,7 +14,7 @@ core.py does (module doc there):
                  one puts away what the user picked and lifts a stop (`Browser.sent`) -- looked for before a tool runs
                  too, so the call that answers it never finds the stop still there; and the agent that set a watch
                  or a background wait (core's `watch`, `wait`'s `background`) told once the page shows what it
-                 waits for -- a note of kind watch_met, which wakes it (Galaxia 1.12: `noted`) -- and as its
+                 waits for -- a note of kind watch_met, which wakes it (Lighthouse 1.12: `noted`) -- and as its
                  `notify` asks while it runs (wait_note), or that it failed or ended unmet (wait_unmet, waking it;
                  watch_ended, after the user's Esc, its task or agent closed, not)
     settings     which Chrome, whose, and whether as video (app.toml's [[settings]]: chrome, profile, video), given
@@ -74,7 +74,7 @@ DID = "did"
 
 def noted(here, text: str, channel: str, kind: str, fields: dict) -> None:
     """`text` put in the context of the agent `channel` -- a context_stream from the stream "Browser" -- saying (1.10)
-    what it is: `kind`, one of its [[messages]] (a watch's: core.WATCH_MET, which `wakes` the agent, Galaxia 1.12:
+    what it is: `kind`, one of its [[messages]] (a watch's: core.WATCH_MET, which `wakes` the agent, Lighthouse 1.12:
     the message that starts its next turn where its turn is over), its data `fields`; the Browser's own, never the
     user's words."""
     event = context_stream("Browser", "Browser", str(text))
@@ -86,7 +86,7 @@ def told(here, text: str) -> None:
     """`text`, what the user did in the Browser, put in the context of every agent attached to it -- as the SDK's
     agents.tell puts it, a context_stream from the stream "Browser" said by "the user" -- saying (1.11) what it is: the
     kind DID of its [[messages]], its first line the notice's `what`, never the user's words. Built here, not by
-    agents.tell (which says no kind), so it needs nothing of the SDK but what Galaxia 1.11 has."""
+    agents.tell (which says no kind), so it needs nothing of the SDK but what Lighthouse 1.11 has."""
     event = context_stream("Browser", "the user", str(text))
     first = str(text).strip().split("\n")[0][:300]
     event["payload"]["said"] = {"kind": DID, "fields": {"what": first}, "by_user": False}
@@ -591,7 +591,7 @@ def frame(name: str, value: dict) -> Tuple[dict, Optional[bytes]]:
 
 class Screen:
     """A panel's stream (Response.stream): its viewer's frames as they come, until it is closed -- by the panel going
-    (Galaxia then calls `close`, from another thread: the viewer left, so its wait ends) or the Browser's end."""
+    (Lighthouse then calls `close`, from another thread: the viewer left, so its wait ends) or the Browser's end."""
 
     def __init__(self, b: "core.Browser", viewer: "core.Viewer"):
         self.b, self.viewer = b, viewer

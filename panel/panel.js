@@ -57,7 +57,7 @@
   const clock = (t) => t ? new Date(t * 1000).toLocaleString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "–";
   const ago = agKit.ago;                             // as the platform says it (the panels' kit)
 
-  // ---------------------------------------------------------------- Galaxia around it, and its backend
+  // ---------------------------------------------------------------- Lighthouse around it, and its backend
   const galaxia = await Galaxia.connect();
   const NATIVE = galaxia.has("ui.nativePlace");          // in the desktop app: its native pages
   const PAGE = Math.random().toString(36).slice(2, 12);    // this panel, as its Browser knows it: whether it is seen
@@ -1400,7 +1400,7 @@
   // a ring round it filling while any runs (going round while a size is unknown), a dot once one has ended that the
   // list was not opened on since (`seen`, the backend's), a nudge as one begins. Its list, under it as Chrome's: each
   // download newest first -- its name; its size, or how far it got; its site; when; whose (the user's, or the
-  // agent's action's) -- one done shown in the Finder, opened in the Files app (its link: Galaxia's file viewers),
+  // agent's action's) -- one done shown in the Finder, opened in the Files app (its link: Lighthouse's file viewers),
   // its path copied, never opened by the app it is of; one running canceled; the folder they go to opened. It lies
   // over the page: in the desktop app the native page is its still picture meanwhile -- a shade over the screen makes
   // sure of it (`nativeReport`, as for the address bar's suggestions), a click on it closing the list.

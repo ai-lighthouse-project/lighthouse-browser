@@ -347,7 +347,7 @@ INNER = """<!doctype html><title>Panel</title><style>body { margin: 0; font: 16p
 
 @unittest.skipUnless(browser.available(), "no Chrome here")
 class DesignFramesTest(DesignBase):
-    """The mode inside iframes, as an app's panels are in Galaxia's page: one of the page's own site (its frames run in
+    """The mode inside iframes, as an app's panels are in Lighthouse's page: one of the page's own site (its frames run in
     the page's session), one of another site (Chrome runs it apart, in a session of its own)."""
 
     def setUp(self):
@@ -450,7 +450,7 @@ CARD = """<!doctype html><title>Card</title><body style="margin:0;font:14px sans
 @unittest.skipUnless(browser.available(), "no Chrome here")
 class DesignLaterTest(DesignBase):
     """A delayed start: a hover card that opens only while its row in one iframe is hovered -- the card in another
-    iframe, placed by the page over a third (an app's pane), as Galaxia's Sidebar does -- hovered open during the countdown, and held open once the
+    iframe, placed by the page over a third (an app's pane), as Lighthouse's Sidebar does -- hovered open during the countdown, and held open once the
     mode turns on."""
 
     def setUp(self):

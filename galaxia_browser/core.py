@@ -1,7 +1,7 @@
 """The Browser app's core: a Chrome tab the user and an agent use together. The user sees the tab live in the app's panel
 and clicks, types and navigates in it; the agent -- an actor of the group attached to the Browser (started with it: the
-manifest's [agent]) -- uses it through the app's tools (browser_<tool>, as Galaxia gives an app's tools to its agents).
-It runs in the app's own process (backend.py), which hands it what it needs of Galaxia: its own folder and its settings
+manifest's [agent]) -- uses it through the app's tools (browser_<tool>, as Lighthouse gives an app's tools to its agents).
+It runs in the app's own process (backend.py), which hands it what it needs of Lighthouse: its own folder and its settings
 (`use`), what it tells its agent (`Browsers.tell`), the desktop app's link (`Chrome.attach_app`).
 What each piece is:
 
@@ -74,13 +74,13 @@ What each piece is:
     for, its turn over    can do in a page) an agent set -- what the page shows once it holds, in a tab -- kept in the
                           app's database (`watches`), shown in the view under the bar (its x cancels it: `unwatch`), its
                           Chrome kept running meanwhile; looked at every WATCH_EVERY seconds (`_watching`), holding
-                          nothing: once it holds, that agent told -- a note of kind WATCH_MET, which wakes it (Galaxia
+                          nothing: once it holds, that agent told -- a note of kind WATCH_MET, which wakes it (Lighthouse
                           1.12: [[messages]]' `wakes`); what its `notify` asks for, while it runs (WAIT_NOTE, waking it
                           too); once it fails (`fail_if`), stalls (`stalled`), runs out, its tab closes or the user's x
                           drops it, WAIT_UNMET, which wakes it -- but the user's Esc, its task or its agent closed,
                           WATCH_ENDED, which never does. A wait the agent's call waits on (`_wait`) ends the same ways,
                           and at once when the call is cancelled (`call`'s `cancelled`). A watch -- the user's, never a
-                          background wait -- is also said to the user as a notification (`_noticed_user`: Galaxia's
+                          background wait -- is also said to the user as a notification (`_noticed_user`: Lighthouse's
                           notices.send, the agent that set it named), which shows the Browser at its tab, settled once it
                           ends however it ends (`_drop`)
     links to its tabs     each tab's own id (Tab.id), kept with its pages across the Chrome's stop: TAB_FORM,
@@ -158,7 +158,7 @@ CHOOSER_WAIT = 2.0          # the most seconds a button `upload` clicks is waite
 NEW_PAGE_SHARE = 0.6        # a page with more of its lines new or changed than this since the agent looked: told whole
 WAIT_EVERY = 0.25           # seconds between looks at what a wait waits for (`Browsers._wait`)
 WAIT_DEFAULT = 30.0         # the most seconds a wait waits, unless it says
-WAIT_MOST = 280.0           # ... and at most: Galaxia waits 300 s for an app's tool call (its backends' CALL_WAIT)
+WAIT_MOST = 280.0           # ... and at most: Lighthouse waits 300 s for an app's tool call (its backends' CALL_WAIT)
 QUIET = 0.5                 # seconds with no request of the page's running before it is idle
 LONG_REQUEST = 10.0         # seconds a request runs before it is taken for a long-lived one (a long poll): not waited on
 NETWORK_BUFFER = 10 << 20   # bytes of a tab's latest responses Chrome keeps, for `network` to read their bodies
@@ -186,7 +186,7 @@ FOR_NOW = 3600.0            # seconds "Allow for an hour" lasts, and "Don't allo
 OWN_HOSTS = ("localhost", "127.0.0.1", "::1", "0.0.0.0")   # this computer's own: its pages need no asking (*.localhost too)
 SITE_ANSWERED = "site_answered"   # the kind of the [[messages]] (app.toml) telling an agent the user's late answer: it wakes
 WATCH_MET = "watch_met"     # the kinds of the [[messages]] (app.toml) a watch's notes say they are: met (it wakes
-WATCH_ENDED = "watch_ended"  # its agent: `wakes`, Galaxia 1.12) or ended by the user's Esc, its task or agent closed
+WATCH_ENDED = "watch_ended"  # its agent: `wakes`, Lighthouse 1.12) or ended by the user's Esc, its task or agent closed
                             # (never wakes) -- also a background wait's
 WAIT_UNMET = "wait_unmet"   # a background wait or watch ended unmet -- failed, stalled, its time up, its tab closed, the
                             # user's x: it wakes its agent
@@ -1032,7 +1032,7 @@ def app_marker() -> str:
 
 
 def _chrome_env() -> Dict[str, str]:
-    """The environment the Chrome runs in: the app's own, which Galaxia starts it with less what would tie it to an
+    """The environment the Chrome runs in: the app's own, which Lighthouse starts it with less what would tie it to an
     agent's session (the platform's apps/process.py, `environment`)."""
     return dict(os.environ)
 
@@ -5634,7 +5634,7 @@ def instructions() -> str:
     """What its agent is told (app.toml's instructions_file: instructions.md, written by make.py)."""
     return (
         "# Browser\n\n"
-        "You are the agent of a Browser in Galaxia: a Chrome tab you share with the user. They see the page "
+        "You are the agent of a Browser in Lighthouse: a Chrome tab you share with the user. They see the page "
         "live in the platform and can click, type and navigate in it themselves, at any time -- also while you work. "
         f"For this browser use its tools, named {TOOL_PREFIX}<tool> ({TOOL_PREFIX}snapshot, {TOOL_PREFIX}click, "
         f"{TOOL_PREFIX}type, {TOOL_PREFIX}navigate, {TOOL_PREFIX}screenshot, ...; below each is called by its own name), "
@@ -5785,7 +5785,7 @@ def instructions() -> str:
         "- What only the user can do -- tick a box that agrees to something in their name, sign in, pay -- `watch` for "
         "instead: its `until`, what the page shows once they have (the box checked and Create clicked: the next "
         "page's heading, its address); its `says`, what they are to do, which they see in the Browser's bar and in a "
-        "notification Galaxia shows them, opening this Browser at that tab. Then tell them what to do, linking the tab "
+        "notification Lighthouse shows them, opening this Browser at that tab. Then tell them what to do, linking the tab "
         "(its answer gives the link) and end your turn. You are woken by a message from the Browser the moment the "
         "page shows it -- they need not tell you -- or if it fails or runs out. Never poll or wait in a program for "
         "the user. The page's own long work (a build, an upload, a report) is a background `wait`, not a watch: it "
@@ -5804,7 +5804,7 @@ def instructions() -> str:
 
 
 def _calls() -> str:
-    """Each tool as a galaxia_exec program calls it (Galaxia's exec/galaxia.py `_function`: its required arguments
+    """Each tool as a galaxia_exec program calls it (Lighthouse's exec/galaxia.py `_function`: its required arguments
     first, then the rest, each in its schema's order), one line each, for `instructions`."""
     lines = []
     for t in TOOLS:
@@ -6510,7 +6510,7 @@ class Browsers:
         self.tell_fn = tell                              # (key, text): what its agent is told (backend.py's)
         self.agent_busy = agent_busy                     # (key): whether an agent attached to it is in a turn now -- None,
                                                          # not known (backend.py's): its tabs are kept loaded meanwhile
-        # (key, notice key, title, text, where) -> the user notified (Galaxia's notices.send: the page's pop-up, its
+        # (key, notice key, title, text, where) -> the user notified (Lighthouse's notices.send: the page's pop-up, its
         # list); (key, notice key) -> that notification settled (notices.clear) -- a watch's (`_noticed_user`)
         self.notice_fn = notice
         self.notification = notification
@@ -7181,7 +7181,7 @@ class Browsers:
 
     def _closed_agent(self, w: dict) -> bool:
         """Whether the agent that set wait or watch `w` was closed by the user: it is told nothing that would wake it
-        (Galaxia never opens a closed agent for a note -- it ends, WATCH_ENDED, a note it reads only if opened again)."""
+        (Lighthouse never opens a closed agent for a note -- it ends, WATCH_ENDED, a note it reads only if opened again)."""
         if self.open_agent is None:
             return False
         try:
@@ -7240,7 +7240,7 @@ class Browsers:
         return f"watch:{w['id']}:{int(w['set_at'] * 1000)}"
 
     def _noticed_user(self, w: dict, b: "Browser", tab: Tab, index: int) -> None:
-        """Watch `w`, just set, said to the user as a notification (Galaxia's notices.send; the Browser's bar shows it
+        """Watch `w`, just set, said to the user as a notification (Lighthouse's notices.send; the Browser's bar shows it
         too): which agent asks, what they are to do (its `says`) and in which tab -- its `where` the tab's id, so its
         click shows this Browser at that tab (the panel's notices.onOpen), as a link to the tab does (TAB_FORM). Settled
         once the watch ends, however (`_drop`). Only a watch: a background wait is the agent's, never the user's."""

@@ -1,6 +1,6 @@
 """HomeBase (galaxia.testing) for the Browser's tests that run a platform on a home of their own, as the Browser's
-suite runs them: alone, not under Galaxia's own suite (whose tests/_suite_home gives every test a home of the suite's
-first). HomeBase's tearDown points Galaxia back at the home it found, and under tests (GX_TESTING) the user's own,
+suite runs them: alone, not under Lighthouse's own suite (whose tests/_suite_home gives every test a home of the suite's
+first). HomeBase's tearDown points Lighthouse back at the home it found, and under tests (GX_TESTING) the user's own,
 ~/.galaxia, is refused -- as it is meant to be -- so here it finds a scratch one. And the test's folder, which the
 Browser's Chrome may still be writing in for a moment after the platform that ran it stopped (its profile), is
 removed once Chrome has let go of it, not at the first try."""

@@ -1,7 +1,7 @@
 # The Browser's backend as a Python package: its modules are galaxia_browser.*, its manifest's command names them
 # (`python -m galaxia_browser.backend`), and its tests import them by that name -- from this folder, or anywhere once
-# `pip install -e .` has installed it. Standard library only; galaxia_app is not a dependency here: Galaxia gives an
-# app its own copy. Its tests' own needs (wsproto, for the desktop app's link) are Galaxia's platform's.
+# `pip install -e .` has installed it. Standard library only; galaxia_app is not a dependency here: Lighthouse gives an
+# app its own copy. Its tests' own needs (wsproto, for the desktop app's link) are Lighthouse's platform's.
 [build-system]
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "galaxia-browser"
 version = "1"
-description = "a browser you and an agent use together: Galaxia's Browser app"
+description = "a browser you and an agent use together: Lighthouse's Browser app"
 requires-python = ">=3.11"
 dependencies = []
 

@@ -8,10 +8,10 @@ import { appFrame, desktopApp, engine, expect, test } from "./galaxia/test";
 import { NOW } from "./galaxia/home";
 import { KEY, answer, browserActors, events, openOwn, panel, screen } from "./browser-home";
 
-// The apps' frames in one process in Chrome (Galaxia's oneProcess): the pointer leaves the list (openOwn) from the
-// Sidebar's frame -- the list, where Galaxia draws it -- whose hover card, a popup over the page, Playwright's pointer
+// The apps' frames in one process in Chrome (Lighthouse's oneProcess): the pointer leaves the list (openOwn) from the
+// Sidebar's frame -- the list, where Lighthouse draws it -- whose hover card, a popup over the page, Playwright's pointer
 // does not otherwise put away (it carries no leave across processes): over the panel, it covers the Browser's page. A
-// Galaxia from before the Sidebar ships none, and needs none: its list is the page's own.
+// Lighthouse from before the Sidebar ships none, and needs none: its list is the page's own.
 (galaxia as { oneProcess?: () => void }).oneProcess?.();
 
 const DELETE = [40, 60, 120, 30]; // where the agent's click was
@@ -327,7 +327,7 @@ test("the agent looking at the page is said in the line, a moment, however quick
 test("in the desktop app the page's own native page is placed over the panel's screen, a still picture while covered", async ({
   page,
 }) => {
-  // the desktop app, played here by Galaxia's helper: where the page asks its pages placed, its stills
+  // the desktop app, played here by Lighthouse's helper: where the page asks its pages placed, its stills
   const desktop = await desktopApp(page);
   await browserActors(page);
   const tab = { title: "Invoices", url: "https://example.com/invoices", loading: false, target: "T1" };

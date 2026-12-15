@@ -1,4 +1,4 @@
-# what pnpm and Playwright make, and the link to Galaxia's Playwright helpers its config makes (playwright.config.ts)
+# what pnpm and Playwright make, and the link to Lighthouse's Playwright helpers its config makes (playwright.config.ts)
 node_modules
 test-results/
 playwright-report/

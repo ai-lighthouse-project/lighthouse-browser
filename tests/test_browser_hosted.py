@@ -1,5 +1,5 @@
-"""The Browser as an app, its backend a process of its own (galaxia_browser.backend, on galaxia_app): driven as Galaxia
-drives it -- by the fake Galaxia, in the test's process: its manifest, its settings, its instances, what the user does
+"""The Browser as an app, its backend a process of its own (galaxia_browser.backend, on galaxia_app): driven as Lighthouse
+drives it -- by the fake Lighthouse, in the test's process: its manifest, its settings, its instances, what the user does
 told its agents in their channels, their next message seen, its panel's requests and its stream's frames (their bytes
 raw), what a home had before taken over once -- and served by a real platform on a test home
 (galaxia.testing), the app in its own process: its panel's routes on the app's own origin, its stream through
@@ -35,7 +35,7 @@ def until(check, wait: float = 5.0):
 
 
 class Faked(unittest.TestCase):
-    """The backend run by the fake Galaxia (galaxia_app.testing), its folder in a home of the test's own (`data`); a
+    """The backend run by the fake Lighthouse (galaxia_app.testing), its folder in a home of the test's own (`data`); a
     folder to work in; no Chrome started (`available` said yes)."""
 
     def setUp(self):
@@ -52,7 +52,7 @@ class Faked(unittest.TestCase):
         self.addCleanup(avail.stop)
 
     def fake(self):
-        """The backend's setup run by a fake Galaxia -> (the fake, the Browsers setup made)."""
+        """The backend's setup run by a fake Lighthouse -> (the fake, the Browsers setup made)."""
         made = {}
         f = FakeGalaxia(lambda galaxia: made.update(browsers=backend.setup(galaxia)), folder=APP, data=self.data,
                         home=self.home)
@@ -204,7 +204,7 @@ class AppTest(Faked):
 
 
 class RequestTest(Faked):
-    """Its panel's requests, as Galaxia hands them to the backend."""
+    """Its panel's requests, as Lighthouse hands them to the backend."""
 
     def setUp(self):
         super().setUp()
@@ -281,7 +281,7 @@ class RequestTest(Faked):
                                        chunk["d"]))
 
     def test_its_stream_cancelled_its_page_leaves_the_browser(self):
-        """The panel gone, Galaxia cancels its stream: the page no longer counts as watching the Browser (else its
+        """The panel gone, Lighthouse cancels its stream: the page no longer counts as watching the Browser (else its
         screencast would run on, and its Chrome never stop for want of use)."""
         stream = self.f.platform.ask("request", {"instance": self.inst.to_dict(), "method": "GET", "path": "stream",
                                                   "query": {"_here": "1", "page": "pg1"}, "body": b""})
