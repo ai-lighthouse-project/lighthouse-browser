@@ -123,7 +123,7 @@
   b.areaBtn = btn(ICONS.area, "Pick an area by dragging over the page (Esc to cancel)", () => bwMode(b, bwModeOn(b) === "area" ? null : "area"), { "aria-pressed": "false" });
   // design mode (the backend's design.py): the page's look changed by hand, in the page itself, where it is all drawn
   // Option-click (Alt-click): on in 3 s, holding open what is hovered then -- a menu or card that opens on hover
-  b.designBtn = btn(ICONS.design, "Design mode: change the page's spacing, sizes, text and colors by hand, then send the changes to the agent (Esc to leave). Option-click: on in 3 s, to hover a menu open first", () => {}, { "aria-pressed": "false" });
+  b.designBtn = btn(ICONS.design, "Design mode: edit the page's spacing, sizes, text and colors, then send the changes to the agent (Esc to leave). Option-click: on in 3 s, to hover a menu open first", () => {}, { "aria-pressed": "false" });
   b.designBtn.onclick = (ev) => {
     if (bwModeOn(b)) bwMode(b, null);
     post("design", ev.altKey ? { action: "later" } : { on: !b.state?.design?.on }).catch(bwSay(b));
@@ -1347,7 +1347,7 @@
     const draw = async () => {
       let sites;
       try { sites = (await get("sites")).sites || []; } catch (e) { note.textContent = e.message; note.classList.add("err"); return; }
-      note.textContent = sites.length ? "What you said for this group's agents. An agent asks again for a site taken away."
+      note.textContent = sites.length ? "For this group's agents. A site taken back is asked again."
         : "None yet: an agent asks you the first time it uses a site. This computer's own pages need no asking.";
       list.replaceChildren(...sites.map((s) => el("div", { class: "site" }, el("span", { text: s.site }),
         el("span", { class: "n", text: s.rule === "deny" ? "not allowed, for now" : s.until ? "for now" : "always" }),

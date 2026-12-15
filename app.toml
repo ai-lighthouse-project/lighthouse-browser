@@ -114,7 +114,7 @@ name = "chrome"
 label = "Chrome"
 type = "path"
 default = ""
-description = "The Chrome its Browsers run (Chrome, Chromium, Edge or Brave): its program's path. None given, the one installed."
+description = "The path of the Chrome to run (Chrome, Chromium, Edge or Brave). None given: the one installed."
 
 [[settings]]
 name = "profile"
@@ -130,21 +130,21 @@ label = "Sites agents may use"
 type = "choice"
 choices = ["ask", "any"]
 default = "any"
-description = "ask: an agent's first action on, or look at, a site asks you first, in the Browser's bar -- allowed for an hour, always, or not, for the agents of its group; this computer's own pages (localhost, files) never ask. any: agents use sites without asking; active site denials still apply."
+description = "ask: an agent asks you in the Browser's bar before it first uses a site -- for an hour, always, or not, for its group's agents; this computer's own pages (localhost, files) never ask. any: agents use sites without asking; sites you denied stay denied."
 
 [[settings]]
 name = "unload"
 label = "Unload tabs not shown for (minutes)"
 type = "string"
 default = "10"
-description = "A tab no panel has shown for so many minutes has its page closed, freeing its memory and the connections it holds, as Chrome discards tabs: its address and title are kept, and it loads again when it is shown or its agent uses it (its back and forward history lost). Kept loaded: a tab its agent used in the last 5 minutes or is in a turn on, one a watch waits on, one with a form filled in, a dialog open, a download running or sound playing. 0: never."
+description = "A tab no panel has shown for so many minutes has its page closed to free memory, as Chrome discards tabs: its address and title stay, and it loads again when shown or used (its back and forward history lost). Kept loaded: a tab its agent used in the last 5 minutes or is working in, one a watch waits on, or one with a form filled in, a dialog open, a download running or sound playing. 0: never."
 
 [[settings]]
 name = "video"
 label = "Send the screen as video"
 type = "boolean"
 default = true
-description = "Its own Chrome's screen sent to the panel as video (H.264) where the panel can play it; off, as pictures (JPEG)."
+description = "Its own Chrome's screen sent to the panel as video (H.264) where the panel can play it; off: as pictures (JPEG)."
 
 [capabilities]
 notify = true          # a watch an agent set -- what only the user can do in a page -- said to the user as a notification
