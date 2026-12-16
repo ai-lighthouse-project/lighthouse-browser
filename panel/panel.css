@@ -299,8 +299,8 @@ body { background: var(--surface); color: var(--ink); font: 13px/1.4 system-ui, 
 .bw-design .pk .nm { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 260px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .bw-design .pk button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; border-radius: 999px; }
 .bw-design .pk button:hover { color: var(--ink); background: var(--wash); }
-.bw-design .go, .bw-design .quiet { border: 1px solid var(--ring); border-radius: 6px; padding: 2px 10px; font-size: 12px; cursor: pointer; background: none; color: var(--ink); }
-.bw-design .go { background: #2563EB; border-color: #2563EB; color: #fff; }
+.bw-picks .go, .bw-design .go, .bw-design .quiet { border: 1px solid var(--ring); border-radius: 6px; padding: 2px 10px; font-size: 12px; cursor: pointer; background: none; color: var(--ink); }
+.bw-picks .go, .bw-design .go { background: #2563EB; border-color: #2563EB; color: #fff; }
 .bw-design .quiet:hover { background: var(--wash); }
 /* what the agent waits for the user to do (its watches): under the bar, each with its x */
 .bw-asks { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--ring);
@@ -357,6 +357,15 @@ body { background: var(--surface); color: var(--ink); font: 13px/1.4 system-ui, 
   background: var(--page); color: var(--ink); cursor: pointer; }
 .bw button.primary, .bw-sheet button.primary { background: #2563EB; border-color: #2563EB; color: #fff; }
 .bw-sheet button[disabled] { opacity: .5; cursor: default; }
+
+.bw-send .box { grid-template-rows: auto auto auto minmax(40px, 1fr) auto; }
+.bw-send textarea { box-sizing: border-box; min-width: 0; max-height: 120px; padding: 7px 8px; resize: vertical;
+  font: inherit; border: 1px solid var(--grid); border-radius: 6px; background: var(--page); color: var(--ink); }
+.bw-send .recipient { display: flex; align-items: center; gap: 8px; border: 0; padding: 4px 6px; background: none; text-align: left; }
+.bw-send .recipient.on { background: var(--wash); }
+.bw-send .recipient img, .bw-send .recipient .dot { width: 22px; height: 22px; flex: none; border-radius: 50%; }
+.bw-send .recipient .dot { background: var(--ring); }
+.bw-send .recipient .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* the page's × over the panel's top right corner (the panel kit's --ag-corner): the tab strip keeps it clear */
 .bw-tabs { padding-right: max(6px, var(--ag-corner, 0px)); }

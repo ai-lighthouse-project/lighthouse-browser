@@ -131,6 +131,27 @@ class AppTest(Faked):
         self.assertEqual((said["kind"], said["by_user"]), ("did", False))
         self.assertEqual(said["fields"]["what"], rows[0]["payload"]["text"].strip().split("\n")[0])
 
+    def test_send_delivers_only_to_the_chosen_agent_with_the_users_message(self):
+        fake, bs = self.fake()
+        i = fake.open(folder=self.root)
+        fake.attach(i, "c1")
+        b = bs.get(i.id)
+        image = os.path.join(self.data, "screenshot.png")
+        b.picks = [{"kind": "screenshot", "id": "p1", "label": "Checkout", "url": "https://example.com",
+                    "image": image, "tab_link": f"ag://browser/tab/abc?instance={i.id}"}]
+        send = {"kind": "picks", "ids": ["p1"], "channel": "c2", "text": "  Check this layout.  "}
+        self.assertEqual(fake.request(i, "POST", "send", body={**send, "text": 42}).status, 400)
+        self.assertEqual(fake.request(i, "POST", "send", body={**send, "ids": ["p2"]}).status, 409)
+        self.assertEqual(fake.sent, [])
+        self.assertEqual(fake.request(i, "POST", "send", body=send).status, 200)
+        self.assertEqual(len(fake.sent), 1)
+        channel, text = fake.sent[0]
+        self.assertEqual(channel, "c2")
+        self.assertTrue(text.startswith("Check this layout.\n\n"))
+        self.assertIn("https://example.com", text)
+        self.assertIn(image, text)
+        self.assertEqual(b.picks, [])
+
     def test_a_watch_s_note_is_told_the_agent_that_set_it_alone_saying_it_wakes_it(self):
         """(1.12) The watch tool given its caller's channel; a watch met told that agent alone, as the kind of its
         [[messages]] that `wakes` it -- one ended unmet, as one that doesn't."""

@@ -5,7 +5,7 @@
 import type { Page } from "@playwright/test";
 import * as galaxia from "./galaxia/test";
 import { appFrame, desktopApp, engine, expect, test } from "./galaxia/test";
-import { NOW } from "./galaxia/home";
+import { CODEX, NOW } from "./galaxia/home";
 import { KEY, answer, browserActors, events, openOwn, panel, screen } from "./browser-home";
 
 // The apps' frames in one process in Chrome (Lighthouse's oneProcess): the pointer leaves the list (openOwn) from the
@@ -620,6 +620,11 @@ test("design mode: its button turns it on, the changes not sent are listed under
     asked.push(route.request().postDataJSON());
     await route.fulfill({ json: design });
   });
+  const sent: object[] = [];
+  await answer(page, "send", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ json: {} });
+  });
   await openOwn(page);
   const button = panel(page).getByRole("button", { name: /^Design mode/ });
   await expect(button).toHaveAttribute("aria-pressed", "true");
@@ -628,12 +633,75 @@ test("design mode: its button turns it on, the changes not sent are listed under
   await expect(row.locator(".pk").nth(0)).toHaveText(/padding-left: 12px → 30px/);
   await row.getByRole("button", { name: 'Undo text → "Check out"' }).click();
   await row.getByRole("button", { name: "Send to agent" }).click();
+  const picker = panel(page).getByRole("dialog", { name: "Send to agent" });
+  await picker.getByRole("textbox").fill("Review the proposed changes.");
+  await picker.getByRole("button", { name: new RegExp(CODEX, "i") }).click();
+  await expect(picker).toBeHidden();
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: "design",
+        ids: ["d1", "d2"],
+        channel: "019a1f2b-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+        text: "Review the proposed changes.",
+      },
+    ]);
   await row.getByRole("button", { name: "Undo all" }).click();
   await button.click(); // on: turned off
-  await expect.poll(() => asked).toEqual([{ action: "undo", id: "d2" }, { action: "send" }, { action: "reset" }, { on: false }]);
+  await expect.poll(() => asked).toEqual([{ action: "undo", id: "d2" }, { action: "reset" }, { on: false }]);
 });
 
-test("design mode in a moment: Option-click asks for it, the row counts down and Cancel calls it off", async ({ page }) => {
+test("picked items and screenshots use the same agent picker, with cancellation and retry", async ({ page }) => {
+  await browserActors(page);
+  await answer(page, "stream", (route) =>
+    route.fulfill(screen(events([{ picks: [{ id: "p1", label: 'button "Pay"' }] }], "", 60000))),
+  );
+  const picked: object[] = [];
+  await answer(page, "pick", async (route) => {
+    picked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { id: "p2", label: "Invoices" } });
+  });
+  const sent: object[] = [];
+  await answer(page, "send", async (route) => {
+    const selection = route.request().postDataJSON();
+    sent.push(selection);
+    if (sent.length === 1) await route.fulfill({ status: 409, json: { error: "refused", message: "Agent is busy." } });
+    else await route.fulfill({ json: {} });
+  });
+  await openOwn(page);
+  const p = panel(page);
+  const picker = p.getByRole("dialog", { name: "Send to agent" });
+  const text = picker.getByRole("textbox");
+  const recipient = picker.getByRole("button", { name: new RegExp(CODEX, "i") });
+  await p.locator(".bw-picks").getByRole("button", { name: "Send to agent" }).click();
+  await expect(picker).toContainText('button "Pay"');
+  await text.press("Escape");
+  await expect(picker).toBeHidden();
+  expect(sent).toEqual([]);
+
+  await p.getByRole("button", { name: "Screenshot: send to agent" }).click();
+  await expect(picker).toContainText("Screenshot of Invoices");
+  expect(picked).toEqual([{ screenshot: true }]);
+  await text.fill("What is wrong with this page?");
+  await recipient.click();
+  await expect(picker.getByRole("alert")).toHaveText("Agent is busy.");
+  await expect(text).toHaveValue("What is wrong with this page?");
+  await recipient.click();
+  await expect(picker).toBeHidden();
+  expect(sent).toEqual(
+    Array(2).fill({
+      kind: "picks",
+      ids: ["p2"],
+      channel: "019a1f2b-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+      text: "What is wrong with this page?",
+    }),
+  );
+});
+
+test("design mode in a moment: Option-click asks for it, the row counts down and Cancel calls it off", async ({
+  page,
+}) => {
   await browserActors(page);
   const design = { on: false, sent: 0, in: 3, pending: [] };
   await answer(page, "stream", (route) => route.fulfill(screen(events([{ actions: [], design }], "", 60000))));
@@ -646,7 +714,9 @@ test("design mode in a moment: Option-click asks for it, the row counts down and
   const row = panel(page).locator(".bw-design");
   await expect(row).toHaveText(/Design mode in 3 s: hover what should stay open/);
   await row.getByRole("button", { name: "Cancel" }).click();
-  await panel(page).getByRole("button", { name: /^Design mode/ }).click({ modifiers: ["Alt"] });
+  await panel(page)
+    .getByRole("button", { name: /^Design mode/ })
+    .click({ modifiers: ["Alt"] });
   await expect.poll(() => asked).toEqual([{ action: "later" }, { action: "later" }]);
 });
 

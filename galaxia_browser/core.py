@@ -198,7 +198,6 @@ DESIGN_EVENTS = frozenset({"Runtime.bindingCalled", "CSS.styleSheetAdded", "CSS.
                            "Runtime.executionContextCreated", "Runtime.executionContextDestroyed",
                            "Runtime.executionContextsCleared"})   # what design mode hears of a tab's frames
 DESIGN_LATER = 3.0          # seconds a delayed start of design mode waits: the user hovers what is to stay open
-DESIGN_SENT = "design_sent"  # the kind of the [[messages]] that hands the agent the user's design changes: it wakes it
 ACTING_KEEP = 1.2           # seconds after the agent's action a change of the page is still taken as its doing
 SHOWN_KEEP = 10             # the agent's latest actions the view lists, as the user is told them (`Browser.shown`)
 PACE = 0.6                  # seconds each of the agent's actions is shown coming before it is done, while the user watches
@@ -1537,6 +1536,7 @@ class Browser:
         self.saved_active = int(row.get("active") or 0)
         self.lock = threading.RLock()
         self.opening = threading.Lock()                  # one opening of its tabs at a time
+        self.sending_selection = threading.Lock()
         self.tabs: List[Tab] = []
         self.active = 0
         self.viewport = VIEWPORT
@@ -3470,11 +3470,17 @@ class Browser:
         return [min(xs) + ox, min(ys) + oy, max(xs) - min(xs), max(ys) - min(ys)]
 
     def pick(self, x: Optional[float] = None, y: Optional[float] = None, box: Optional[list] = None,
-             node: Optional[int] = None, session: Optional[str] = None) -> dict:
+             node: Optional[int] = None, session: Optional[str] = None, screenshot: bool = False) -> dict:
         cdp = self.live()
         tab = self.tab()
         self.chrome.touch()
-        if box is not None:
+        if screenshot:
+            w, h, dpr = self.viewport
+            image = _save_png(cdp.call("Page.captureScreenshot", {
+                "format": "png", "clip": _clip(cdp, tab, 0, 0, w, h, 1 / dpr),
+            }, tab.session, timeout=30)["data"])
+            pick = {"kind": "screenshot", "image": image, "label": tab.title or "Page screenshot", "url": tab.url}
+        elif box is not None:
             bx, by, bw, bh = (float(v) for v in box[:4])
             if bw < 4 or bh < 4:
                 raise BrowserError("too small an area")
@@ -3524,11 +3530,28 @@ class Browser:
         with self.lock:
             self.pick_n += 1
             pick["id"] = f"p{self.pick_n}"
+            pick["tab_link"] = tab_link(self.key, tab)
             self.picks.append(pick)
             self.kept_picks[pick["id"]] = pick
         self._publish()
-        self.tell_soon(now=True)                         # a pick: told at once, for the message the user writes next
+        if not screenshot:
+            self.tell_soon(now=True)                     # a pick: context for the Browser's own agent
         return {"id": pick["id"], "label": pick["label"]}
+
+    def send_picks(self, ids: list, send: Callable[[str], None]) -> None:
+        with self.sending_selection:
+            with self.lock:
+                picks = [p for p in self.picks if p["id"] in ids]
+            if not picks or len(picks) != len(ids):
+                raise BrowserError("The Browser selection changed. Choose what to send again.", 409)
+            lines = ["From Browser:"]
+            for pick in picks:
+                lines.extend(["", f"Page: {pick['url'] or 'about:blank'}", f"Browser tab: {pick['tab_link']}"])
+                lines.extend(_pick_lines(pick))
+            send("\n".join(lines))
+            with self.lock:
+                self.picks = [p for p in self.picks if p["id"] not in ids]
+            self._publish()
 
     def unpick(self, pid: str) -> None:
         with self.lock:
@@ -3563,7 +3586,7 @@ class Browser:
         with self.lock:
             self.telling = None
             tabs, active, log, downloads = list(self.tabs), self.active, list(self.log), list(self.dl_told)
-            picks = [p for p in self.picks if p["id"] not in self.told_picks]
+            picks = [p for p in self.picks if p["kind"] != "screenshot" and p["id"] not in self.told_picks]
             if not log and not picks and not downloads:
                 return
             self.log, self.dl_told = [], []
@@ -3589,7 +3612,8 @@ class Browser:
         """The user's next message to the agent, seen: what they picked before it is put away (its refs keep working);
         an agent they stopped (`stop`) may act again."""
         with self.lock:
-            self.picks, self.told = [], max(self.told, time.time())
+            self.picks = [p for p in self.picks if p["kind"] == "screenshot"]
+            self.told = max(self.told, time.time())
         self.halt.clear()
         self._publish()
 
@@ -4268,27 +4292,24 @@ class Browser:
         self._publish()
         return n
 
-    def design_send(self) -> dict:
-        """The changes not sent yet handed to the Browser's agent, to make in the page's source (design.lines: each
-        with its rule, where that is from, a picture of its element as it looks now) -- a message that starts its turn
-        (DESIGN_SENT). They stay drawn over the page until it takes them off (`design_clear`) or the page loads again;
-        the mode ends, the page is the agent's to look at."""
-        with self.lock:
-            pending = [c for c in self.design_changes if not c["sent"]]
-        if not pending:
-            raise BrowserError("no design changes to send")
-        self._design_pictures(pending)
-        text = "\n".join([browser_design.SEND_HEAD, *browser_design.lines(pending), browser_design.SEND_TAIL])
-        n = len(pending)
-        says = f"{n} design change{'s' if n != 1 else ''} to make in the page's source"
-        if not self.browsers.tell(self.key, text, kind=DESIGN_SENT, fields={"says": says}):
-            raise BrowserError("no agent is attached to this Browser to send the changes to", 409)
-        with self.lock:
-            for c in pending:
-                c["sent"] = True
-            self.designing = False
-        self._publish()
-        return self.state()["design"]
+    def design_send(self, ids: list, send: Callable[[str], None]) -> None:
+        """Send the changes shown in the picker. They stay drawn on the page until cleared or reloaded."""
+        with self.sending_selection:
+            with self.lock:
+                pending = [c for c in self.design_changes if not c["sent"] and c["id"] in ids]
+                if not pending or len(pending) != len(ids):
+                    raise BrowserError("Some design changes are no longer pending. Open Send to agent again.", 409)
+                before = [dict(c) for c in pending]
+            pictures = [dict(c) for c in before]
+            self._design_pictures(pictures)
+            send("\n".join([browser_design.SEND_HEAD, *browser_design.lines(pictures), browser_design.SEND_TAIL]))
+            with self.lock:
+                for current, original, sent in zip(pending, before, pictures):
+                    if current == original:
+                        current.update(sent, sent=True)
+                if not any(not c["sent"] for c in self.design_changes):
+                    self.designing = False
+            self._publish()
 
     def _design_pictures(self, pending: List[dict]) -> None:
         """A picture of each changed element as it looks now, with the changes on and the mode's own marks out of the
@@ -4450,7 +4471,7 @@ class Browser:
             elif ref in self.kept_picks and self.kept_picks[ref].get("kind") == "element":
                 target, node = self.kept_picks[ref]["target"], self.kept_picks[ref]["node"]
             elif ref in self.kept_picks:
-                raise BrowserError(f"{ref} is an area the user picked, not an element: use its picture, or a snapshot")
+                raise BrowserError(f"{ref} is a picture, not an element: use its image, or take a snapshot")
             elif re.fullmatch(r"e\d+", ref) and int(ref[1:]) <= self.ref_n:
                 raise BrowserError(f"{ref} is gone: its page changed since (by you, the user, or itself) -- take a new "
                                    f"snapshot")
@@ -4553,7 +4574,9 @@ class Browser:
 
 
 def _pick_lines(p: dict) -> List[str]:
-    if p.get("kind") == "area":
+    if p.get("kind") == "screenshot":
+        out = [f"Screenshot [{p['id']}]: {p['label']}"]
+    elif p.get("kind") == "area":
         x, y, w, h = p["box"]
         out = [f"[{p['id']}] an area {w}×{h} at ({x}, {y}) of the page"]
         if p.get("text"):
@@ -6601,9 +6624,7 @@ class Browsers:
     def tell(self, key: str, text: str, channel: Optional[str] = None, kind: Optional[str] = None,
              fields: Optional[dict] = None) -> bool:
         """`text` told the agent of Browser `key` (`Browser._tell`): by the backend, into its channel -- or, with a
-        `kind` of its [[messages]] (a watch's: WATCH_MET, which wakes it), to the agent `channel` -- none given
-        (DESIGN_SENT), to every agent attached to it -- saying what it is (`fields`, its data). -> whether it was
-        told."""
+        `kind` of its [[messages]] (a watch's: WATCH_MET, which wakes it), to the agent `channel`, with its data."""
         if self.tell_fn is None:
             return False
         try:

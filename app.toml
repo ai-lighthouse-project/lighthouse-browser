@@ -74,8 +74,7 @@ shape = "notice"
 line = "{what}"
 wakes = true
 
-# What the user changed by hand in design mode (galaxia_browser/design.py), sent to the Browser's agents to make in the
-# page's source: it starts their next turn.
+# Historical notices from design mode. New sends carry the user's message.
 [[messages]]
 kind = "design_sent"
 shape = "notice"
@@ -151,6 +150,7 @@ notify = true          # a watch an agent set -- what only the user can do in a 
 actors = true          # the agent that asks named -- in that notification, and in the bar's question whether agents may use a
                        # site -- by agents.state: an agent of the group uses its Browsers unattached (DESIGN.md step 44)
 message_agents = true
+message_actors = true  # Send to agent can target any agent of the Browser's group.
 native_view = true
 reads = ["user_message"]
 context = true

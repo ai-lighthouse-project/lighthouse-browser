@@ -374,9 +374,8 @@ def lines(changes: List[dict]) -> List[str]:
     return out
 
 
-SEND_HEAD = ("The user changed how this page looks, by hand, in the Browser's design mode, and asks you to make these "
-             "changes in the page's source:")
-SEND_TAIL = ("The changes are only drawn over the page for now: nothing in its source has changed. Find where each "
+SEND_HEAD = "Changes the user made in Browser design mode:"
+SEND_TAIL = ("The changes are only drawn over the page for now: nothing in its source has changed. If asked to edit the source, find where each "
              "value is set in the project (the rule and file named are what the page itself tells; a build may have "
              "moved or renamed them) and write it the way the project styles things -- its own CSS file, utility "
              "classes, a component's props or theme. A change made in a rule changes every element that rule styles, "

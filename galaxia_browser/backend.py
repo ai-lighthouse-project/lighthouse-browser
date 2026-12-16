@@ -38,7 +38,8 @@ Its panel's requests (its galaxia.request and galaxia.stream):
     POST input {events}, nav {url | action}, open {url}, resize {width, height, dpr}, hover {x, y}, mode {mode},
          unwatch {id} (a background wait or watch the agent set, `core.Browsers._away`, cancelled by the user: its
          agent told so, and woken),
-         pick {x, y | box}, unpick {id}, design {on | action: undo {id}, reset, send, later} (design mode: core.py's
+         pick {x, y | box | screenshot}, unpick {id}, send {kind, ids, channel, text},
+         design {on | action: undo {id}, reset, later} (design mode: core.py's
          `Browser.set_design`), dialog {accept, text}, copy {cut}, choose {n, index, value}, find {q, back,
          again}, file {name, data}, chosen {n, ids}, drop {x, y, ids}, reveal {n}, tab {action, index | id, url, to, muted,
          step}, stop, watch {page, visible}, where {i}, download {action: reveal | cancel {n} | folder | seen | clear}
@@ -111,11 +112,6 @@ def setup(galaxia) -> "core.Browsers":
             if here is None:                             # (a watch set before this process started: its instance bound)
                 here = galaxia.at(key)
             noted(here, text, channel, kind, fields or {})
-        elif kind is not None:                           # the user's design changes (core.DESIGN_SENT): to every agent
-            channels = list(here.agents.attached()) if here is not None else []   # attached to the Browser -- False: none
-            for attached in channels:
-                noted(here, text, attached, kind, fields or {})
-            return bool(channels)
         elif here is not None:
             told(here, text)
         return None
@@ -400,15 +396,35 @@ def setup(galaxia) -> "core.Browsers":
             return b.design_later()
         if action == "reset":
             return b.design_reset()
-        if action == "send":
-            return b.design_send()
         return b.set_design(body.get("on") is True)
 
     @route("POST", "pick")
     def pick(here, body):
         box = body.get("box")
         return browser(here).pick(_number(body, "x"), _number(body, "y"),
-                                  box if isinstance(box, list) and len(box) == 4 else None)
+                                  box if isinstance(box, list) and len(box) == 4 else None,
+                                  screenshot=body.get("screenshot") is True)
+
+    @route("POST", "send")
+    def send_selection(here, body):
+        kind, ids = body.get("kind"), _ids(body)
+        if kind not in ("design", "picks") or not ids or not all(isinstance(i, str) for i in ids):
+            raise core.BrowserError("Which Browser selection should be sent?")
+        channel, text = body.get("channel"), body.get("text", "")
+        if not isinstance(channel, str) or not channel.strip() or not isinstance(text, str):
+            raise core.BrowserError("Choose an agent and enter a message if needed.")
+        b = browser(here)
+
+        def send(details):
+            message = text.strip() or ("Please make these design changes." if kind == "design"
+                                       else "Please look at this Browser selection.")
+            here.agents.send(channel, f"{message}\n\n{details}")
+
+        if kind == "design":
+            b.design_send(ids, send)
+        else:
+            b.send_picks(ids, send)
+        return {}
 
     @route("POST", "unpick")
     def unpick(here, body):

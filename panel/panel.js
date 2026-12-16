@@ -3,9 +3,9 @@
 // the Browser's stream (`listen`), at the panel's own size (`resize`), the page laid out to it. In the desktop app the
 // tab's own native page is laid over the screen instead (galaxia.ui.nativePlace: `bwNative`): the stream sends no
 // screen then. What the user does on the screen -- mouse, wheel, keys, a paste -- goes to the tab as Chrome's own input
-// (`queue`); Cmd+C copies what the page has selected. Pick: the element clicked, outlined as the pointer moves over the
-// page; Area: a box dragged over it. Each pick a chip under the page, told the agent at once (backend.py: a message of
-// the Browser's in its channel), and a ref its tools take; put away after the user's next message to it. What the agent
+// (`queue`); Cmd+C copies what the page has selected. Pick and Area leave a chip below the page, with a ref the
+// Browser tools take. Picked elements, areas, screenshots and design changes can be sent with a message to a chosen agent.
+// What the agent
 // does is outlined on the screen and said in a line under it (`feed`), done or not; the element it acted on flashes,
 // its outline fading over 3 s. While the panel is seen (`watch`), each action is first shown coming -- the agent's
 // pointer moved to it, "Next: ..." -- a moment before it is done, and Esc, or Stop, stops it.
@@ -34,6 +34,7 @@
     reload: "M13.25 8a5.25 5.25 0 1 1-1.54-3.71M13.25 2.5v3h-3",
     plus: "M8 3.25v9.5M3.25 8h9.5",
     pointer: "M3.25 2.25l9.5 4.6-4.05 1.35-1.7 4.3z",
+    screenshot: "M2.5 5.5h2.6l1.1-2h3.6l1.1 2h2.6v7h-11zM10 9a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
     design: "M2.5 13.5l.6-3 7.4-7.4a1.4 1.4 0 0 1 2 0l.4.4a1.4 1.4 0 0 1 0 2l-7.4 7.4zM9.5 4.1l2.4 2.4",
     area: "M2.5 5V2.5H5M11 2.5h2.5V5M13.5 11v2.5H11M5 13.5H2.5V11M7 2.5h2M7 13.5h2M2.5 7v2M13.5 7v2",
     chevron: "M6 3.5 10.5 8 6 12.5",
@@ -74,10 +75,8 @@
     sayTimer = setTimeout(() => { sayEl.hidden = true; }, 6000);
   }
   const bwSay = () => (e) => say(`Browser: ${e.message}`);
-  // the user, about to say what they mean by what they picked: the agent's message box, in its pane
-  const toAgent = () => {
-    galaxia.agents.attached().then((got) => { if (got && got[0]) return galaxia.ui.focus(String(got[0])); }).catch(() => {});
-  };
+  let crew = [];
+  galaxia.ui.actors((group) => { crew = group?.agents || []; });
 
   // ---------------------------------------------------------------- the view
   const b = { state: null, frameSize: [0, 0], mode: null, queue: [], sending: false, hovering: false, drag: null, sized: "",
@@ -119,8 +118,16 @@
   });
   b.addr.addEventListener("focus", () => { if (!clickedIn) b.addr.select(); });
   b.addr.addEventListener("blur", () => bwAddr(b, b.addr.value));   // what was typed kept, as in Chrome, until the page moves on
-  b.pickBtn = btn(ICONS.pointer, "Pick an element to show the agent (Esc to cancel)", () => bwMode(b, bwModeOn(b) === "pick" ? null : "pick"), { "aria-pressed": "false" });
+  b.pickBtn = btn(ICONS.pointer, "Pick an element (Esc to cancel)", () => bwMode(b, bwModeOn(b) === "pick" ? null : "pick"), { "aria-pressed": "false" });
   b.areaBtn = btn(ICONS.area, "Pick an area by dragging over the page (Esc to cancel)", () => bwMode(b, bwModeOn(b) === "area" ? null : "area"), { "aria-pressed": "false" });
+  b.screenshotBtn = btn(ICONS.screenshot, "Screenshot: send to agent", async () => {
+    b.screenshotBtn.disabled = true;
+    try {
+      const shot = await post("pick", { screenshot: true });
+      bwSend(b.screenshotBtn, "picks", [shot.id], `Screenshot of ${shot.label}`);
+    } catch (e) { bwSay(b)(e); }
+    finally { b.screenshotBtn.disabled = false; }
+  }, { "aria-haspopup": "dialog" });
   // design mode (the backend's design.py): the page's look changed by hand, in the page itself, where it is all drawn
   // Option-click (Alt-click): on in 3 s, holding open what is hovered then -- a menu or card that opens on hover
   b.designBtn = btn(ICONS.design, "Design mode: edit the page's spacing, sizes, text and colors, then send the changes to the agent (Esc to leave). Option-click: on in 3 s, to hover a menu open first", () => {}, { "aria-pressed": "false" });
@@ -134,7 +141,7 @@
     title: "Runs in your own Chrome, with your logins and history. The tab is hidden from Chrome's tab strip." });
   b.find = bwFindBar(b);
   b.loadLine = el("div", { class: "bw-load", "aria-hidden": "true" }, el("div"));
-  b.bar = el("div", { class: "bw-bar" }, b.back, b.fwd, b.reload, form, b.find, b.mine, b.pickBtn, b.areaBtn, b.designBtn, el("span", { class: "sep" }),
+  b.bar = el("div", { class: "bw-bar" }, b.back, b.fwd, b.reload, form, b.find, b.mine, b.pickBtn, b.areaBtn, b.screenshotBtn, b.designBtn, el("span", { class: "sep" }),
     b.dlBtn, b.moreBtn, b.loadLine);
   b.tabList = el("div", { class: "list", role: "tablist", "aria-label": "Tabs" });
   b.tabs = el("div", { class: "bw-tabs" }, b.tabList, b.newTab);
@@ -275,13 +282,9 @@
     const st = b.state || {}, tab = st.tabs?.[st.active];
     nativeShow(tab && tab.target ? String(tab.target) : "");
     b.framed = !!tab;                                  // the page shows over the view: nothing to wait for under it
-    // Pick and Area run in the page (core.py's set_mode): the buttons say which is on; a pick made, the agent's message
-    // box has the keys (the native page had them)
+    // Pick and Area run in the native page (core.py's set_mode).
     b.pickBtn.setAttribute("aria-pressed", String(st.picking === "pick"));
     b.areaBtn.setAttribute("aria-pressed", String(st.picking === "area"));
-    const picks = (st.picks || []).length;
-    if (b.picksSeen !== undefined && picks > b.picksSeen) toAgent();
-    b.picksSeen = picks;
   }
   // The Browser's stream: its state and screen, as its backend sends them (backend.py's `stream`), each a frame
   // (galaxia.stream): its head (`e` what it is) and its bytes -- a JPEG frame's, a video chunk's, as they are. Joined
@@ -782,7 +785,7 @@
     b.areaBtn.setAttribute("aria-pressed", String(mode === "area"));
     b.stage.classList.toggle("picking", !!mode);
     b.hint.hidden = !mode;
-    b.hint.textContent = mode === "pick" ? "Click an element to show the agent" : mode === "area" ? "Drag over an area" : "";
+    b.hint.textContent = mode === "pick" ? "Click an element to pick it" : mode === "area" ? "Drag over an area" : "";
     b.dragBox.hidden = true; b.drag = null;
     if (mode !== "pick" && b.hovered) { b.hovered = false; post("hover", {}).catch(() => {}); }
     if (mode) b.stage.focus();
@@ -825,7 +828,7 @@
       if (b.mode === "pick") {
         ev.preventDefault();
         bwMode(b, null);
-        post("pick", p).then(toAgent).catch(bwSay(b));
+        post("pick", p).catch(bwSay(b));
         return;
       }
       if (b.mode === "area") { ev.preventDefault(); b.drag = { x: p.x, y: p.y }; st.setPointerCapture(ev.pointerId); return; }
@@ -865,7 +868,7 @@
         const box = [Math.min(b.drag.x, p.x), Math.min(b.drag.y, p.y), Math.abs(p.x - b.drag.x), Math.abs(p.y - b.drag.y)];
         b.drag = null;
         bwMode(b, null);
-        if (box[2] >= 4 && box[3] >= 4) post("pick", { box }).then(toAgent).catch(bwSay(b));
+        if (box[2] >= 4 && box[3] >= 4) post("pick", { box }).catch(bwSay(b));
         return;
       }
       if (b.mode) return;
@@ -1122,7 +1125,7 @@
       if (p.sel || p.editable) items.push(null);
       items.push({ label: "Back", run: nav("back") }, { label: "Forward", run: nav("forward") }, { label: "Reload", run: nav("reload") }, null,
         { label: "Find in page…", run: () => bwFindOpen(b) },
-        { label: "Show this to the agent", run: () => post("pick", { x, y }).then(toAgent).catch(bwSay(b)) });
+        { label: "Pick this element", run: () => post("pick", { x, y }).catch(bwSay(b)) });
       return bwMenu(b, x, y, items);
     }
     if (p.k === "find") bwFindOpen(b);
@@ -1356,17 +1359,131 @@
     };
     draw();
   }
-  // The chips of what the user picked, under the page: each told the agent at once, put away after the user's next
-  // message to it, or taken off here.
+  function agentName(a) {
+    const name = typeof a.name === "string" ? a.name : a.name?.text;
+    const first = (a.last_user_message || a.said || "").split("\n")[0].trim();
+    return a.role === "coordinator" ? "Coordinator agent"
+      : name || (first ? `“${first.length > 40 ? first.slice(0, 40).trimEnd() + "…" : first}”` : `Agent ${a.channel.slice(0, 8)}`);
+  }
+
+  // The same message-then-recipient interaction as Mail and Slack.
+  async function bwSend(anchor, kind, ids, about) {
+    if (b.sendSheet) return;
+    const ask = el("textarea", { rows: "2", "aria-label": "What the agent should do", placeholder: "Add a message (optional)" });
+    const list = el("div", { class: "list", role: "group", "aria-label": "Agents" });
+    const err = el("div", { class: "note err", role: "alert" });
+    const cancel = el("button", { type: "button", onclick: () => close() }, "Cancel");
+    const sheet = bwShield(el("div", { class: "bw-sheet bw-send", role: "dialog", "aria-modal": "true", "aria-label": "Send to agent" },
+      el("div", { class: "box" }, el("h4", { text: "Send to agent" }), el("div", { class: "note", text: about }),
+        ask, list, el("div", { class: "row" }, err, cancel))));
+    let busy = false, selected = 0;
+    const rows = [];
+    function close() {
+      if (busy) return;
+      sheet.remove();
+      b.sendSheet = null;
+      (anchor.isConnected ? anchor : b.stage).focus({ preventScroll: true });
+      if (NATIVE) nativeReport();
+    }
+    async function send(a) {
+      if (busy) return;
+      const text = ask.value.trim();
+      busy = true;
+      cancel.disabled = true;
+      err.textContent = "Sending…";
+      list.setAttribute("aria-busy", "true");
+      try {
+        await post("send", { kind, ids, channel: a.channel, text });
+        busy = false;
+        close();
+        say(`Sent to ${agentName(a)}.`);
+      } catch (e) {
+        busy = false;
+        cancel.disabled = false;
+        list.removeAttribute("aria-busy");
+        err.textContent = e.message || "Could not send the message.";
+      }
+    }
+    function mark(index) {
+      rows[selected]?.classList.remove("on");
+      selected = index;
+      rows[selected].classList.add("on");
+    }
+    sheet.addEventListener("click", (e) => { if (e.target === sheet) close(); });
+    sheet.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        e.preventDefault();
+        close();
+      }
+    });
+    ask.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229 || !rows.length) return;
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        rows[selected].click();
+      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !ask.value.includes("\n")) {
+        e.preventDefault();
+        mark((selected + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
+        rows[selected].scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Tab" && e.shiftKey) {
+        e.preventDefault();
+        cancel.focus();
+      }
+    });
+    cancel.addEventListener("keydown", (e) => {
+      if (e.key === "Tab" && !e.shiftKey) {
+        e.preventDefault();
+        ask.focus();
+      }
+    });
+    ask.addEventListener("input", () => { if (!busy) err.textContent = ""; });
+    list.textContent = "Loading agents…";
+    b.sendSheet = sheet;
+    b.host.append(sheet);
+    if (NATIVE) nativeReport();
+    ask.focus();
+
+    let listed;
+    try {
+      listed = await galaxia.agents.list({ all: true });
+    } catch (e) {
+      if (!crew.length) err.textContent = e.message;
+    }
+    if (!sheet.isConnected) return;
+    const byChannel = new Map((listed || []).map((a) => [a.channel, a]));
+    for (const a of crew) byChannel.set(a.channel, { ...byChannel.get(a.channel), ...a });
+    const status = (a) => Array.isArray(a.status) ? a.status : [a.status, ""];
+    const rank = (a) => a.own ? 0 : a.role === "coordinator" ? 1 : 2;
+    const agents = [...byChannel.values()].filter((a) => a.channel && (a.own || a.saved || status(a)[0] !== "closed"));
+    agents.sort((x, y) => rank(x) - rank(y) || (y.last || 0) - (x.last || 0));
+    if (!agents.length) {
+      list.textContent = "No agents in this group.";
+      return;
+    }
+    for (const [i, a] of agents.entries()) {
+      const avatar = a.avatar
+        ? el("img", { src: `${galaxia.origin || ""}/avatars/${encodeURIComponent(a.avatar)}.svg`, alt: "" })
+        : el("span", { class: "dot", "aria-hidden": "true" });
+      rows.push(el("button", { type: "button", class: "recipient", onclick: () => send(a),
+        onpointermove: () => mark(i), onfocus: () => mark(i) },
+      avatar, el("span", { class: "nm", text: agentName(a) }),
+      el("span", { class: "note", text: a.own ? "Browser’s agent" : status(a)[1] || "" })));
+    }
+    list.replaceChildren(...rows);
+    mark(0);
+  }
+
   function bwPicks(b) {
-    const picks = (b.state && b.state.picks) || [];
+    const picks = b.state?.picks || [];
     const sig = signature(picks.map((p) => [p.id, p.label]));
     if (b.picks.dataset.sig === sig) return;
     b.picks.dataset.sig = sig;
     b.picks.hidden = !picks.length;
-    b.picks.replaceChildren(el("span", { class: "lbl", text: "Picked:" }), ...picks.map((p) => el("span", { class: "pk", title: `${p.id}: ${p.label}\nSent to the agent. Refer to it as ${p.id} in your message.` },
+    b.picks.replaceChildren(el("span", { class: "lbl", text: "Picked:" }), ...picks.map((p) => el("span", { class: "pk", title: `${p.id}: ${p.label}` },
       el("span", { class: "id", text: p.id }), el("span", { class: "nm", text: p.label }),
-      el("button", { type: "button", "aria-label": `Remove ${p.id}`, text: "×", onclick: () => post("unpick", { id: p.id }).catch(bwSay(b)) }))));
+      el("button", { type: "button", "aria-label": `Remove ${p.id}`, text: "×", onclick: () => post("unpick", { id: p.id }).catch(bwSay(b)) }))),
+    el("button", { type: "button", class: "go", "aria-haspopup": "dialog", text: "Send to agent",
+      onclick: (e) => bwSend(e.currentTarget, "picks", picks.map((p) => p.id), picks.length === 1 ? picks[0].label : `${picks.length} Browser captures`) }));
   }
 
   // Design mode's row, under the page: the changes the user made by hand and has not sent yet -- each undone by its
@@ -1391,7 +1508,8 @@
         el("span", { class: "nm", text: c.what }),
         el("button", { type: "button", "aria-label": `Undo ${c.what}`, title: "Undo this change", text: "×", onclick: act("undo", { id: c.id }) }))),
       ...(n ? [el("span", { class: "grow" }),
-        el("button", { type: "button", class: "go", text: "Send to agent", title: "Ask the agent to make these changes in the page's source", onclick: act("send") }),
+        el("button", { type: "button", class: "go", text: "Send to agent", "aria-haspopup": "dialog",
+          onclick: (e) => bwSend(e.currentTarget, "design", d.pending.map((c) => c.id), `${n} design change${n === 1 ? "" : "s"}`) }),
         el("button", { type: "button", class: "quiet", text: "Undo all", onclick: act("reset") })] : []));
   }
 

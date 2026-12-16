@@ -219,21 +219,22 @@ class DesignTest(DesignBase):
 
     def test_the_changes_are_sent_to_the_agent_and_taken_off_once_made(self):
         with self.assertRaises(browser.BrowserError):
-            self.b.design_send()                         # nothing to send
+            self.b.design_send(["d1"], self.told.append)
         self.select("#b")
         at = self.ui("__agDesignUI.field('width')")
         self.click(*at, count=3)
         self.type("50%")
         self.press("Enter")
         self.assertTrue(self.until(lambda: self.b.design_changes))
-        self.bs.tell_fn = lambda *a: False               # no agent attached: not sent, kept
-        with self.assertRaises(browser.BrowserError):
-            self.b.design_send()
+        def fail(_text):
+            raise browser.BrowserError("agent unavailable")
+
+        with self.assertRaisesRegex(browser.BrowserError, "agent unavailable"):
+            self.b.design_send(["d1"], fail)
         self.assertEqual(len(self.b.state()["design"]["pending"]), 1)
-        self.bs.tell_fn = lambda *a: self.told.append(a)
-        self.assertEqual(self.b.design_send(), {"on": False, "sent": 1, "in": 0, "pending": [], "selected": "div \"Second\""})
-        key, text, channel, kind, fields = self.told[-1]
-        self.assertEqual((channel, kind, fields), (None, browser.DESIGN_SENT, {"says": "1 design change to make in the page's source"}))
+        self.b.design_send(["d1"], self.told.append)
+        self.assertEqual(self.b.state()["design"], {"on": False, "sent": 1, "in": 0, "pending": [], "selected": 'div "Second"'})
+        text = self.told[-1]
         self.assertIn("[d1] width: 300px → 50%, in the rule `.card` (styles 2 elements on the page;", text)
         self.assertIn("as it looks with them: ", text)
         self.assertIn("[d1] width", self.text("design"))
@@ -413,7 +414,8 @@ class DesignFramesTest(DesignBase):
         self.assertTrue(self.until(lambda: any(not f["main"] and f["url"] for f in self.tab.design_frames.values()), wait=8))
         self.assertTrue(self.until(lambda: self.in_frame("same", "getComputedStyle(r2).paddingLeft") == "30px", wait=5))
 
-        self.assertEqual(self.b.design_send()["sent"], 1)
+        self.b.design_send(["d1"], self.told.append)
+        self.assertEqual(self.b.state()["design"]["sent"], 1)
         self.assertTrue(self.b.design_changes[0]["image"], "no picture of an element in an iframe")
 
     def test_an_element_in_an_iframe_of_another_site_and_one_panel_at_a_time(self):

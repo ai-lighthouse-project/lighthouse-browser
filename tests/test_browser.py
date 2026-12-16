@@ -833,7 +833,15 @@ class ChromeTest(ChromeBase):
         self.assertIn('[p2] an area', message)
         for p in self.b.picks:
             self.assertTrue(os.path.isfile(p["image"]))
+        shot = self.b.pick(screenshot=True)
+        with open(self.b.kept_picks[shot["id"]]["image"], "rb") as f:
+            self.assertTrue(f.read().startswith(b"\x89PNG"))
         self.b.sent()
+        self.assertEqual([p["id"] for p in self.b.picks], [shot["id"]])
+        sent = []
+        self.b.send_picks([shot["id"]], sent.append)
+        self.assertIn("Screenshot", sent[0])
+        self.assertEqual(self.b.picks, [])
         self.assertIn("Clicked button", self.text("click", ref="p1"))        # a pick's ref, after its message
 
         # a page the user opened, then one the agent's click opened in a tab of its own
