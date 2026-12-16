@@ -3,7 +3,9 @@
 `galaxia.run()` serves it until the platform closes the connection, and its Chrome is stopped. The app's side of what
 core.py does (module doc there):
 
-    instances    an instance is a Browser: its key the instance's id, its folder the agent's; asleep with its task
+    instances    an instance is a Browser: its key the instance's id, its folder the agent's; asleep with its task;
+                 its title what it shows, its page's, its address under it (`titled`: instances.retitle, Lighthouse
+                 1.28) -- told as it changes, so the Dock's menu and the list say which Browser shows what
     tools        core's TOOLS, each call run by its Browsers on the instance's Browser -- and, where the SDK gives its
                  caller `cancelled` (an Event set once the platform cancels the call), what the call waits on ended
                  then (core's `_wait`)
@@ -81,6 +83,11 @@ def noted(here, text: str, channel: str, kind: str, fields: dict) -> None:
     event = context_stream("Browser", "Browser", str(text))
     event["payload"]["said"] = {"kind": kind, "fields": dict(fields), "by_user": False}
     here.events.insert([event], channel=channel)
+
+
+def _folder_title(folder: Optional[str]) -> str:
+    """A Browser's title where it shows no page: its folder's name ("Browser", in none)."""
+    return os.path.basename((folder or "").rstrip("/")) or "Browser"
 
 
 def told(here, text: str) -> None:
@@ -185,8 +192,21 @@ def setup(galaxia) -> "core.Browsers":
         except GalaxiaError:
             pass  # The watch still runs if Chat's record could not be written.
 
+    def titled(key: str, title: str, address: str) -> None:
+        """(Lighthouse 1.28: instances.retitle) What Browser `key` shows now -- its page's title, and its address as
+        the line under it (`detail`) -- said to Lighthouse, which names it by them in the Dock's menu and the list:
+        which Browser shows what. A Browser that shows nothing (a blank tab) titled by its folder, as it opens. Not
+        said to a Lighthouse before 1.28 (`has`), nor of a Browser closed meanwhile."""
+        if not galaxia.has("instances.retitle"):
+            return
+        try:
+            here = heres.get(key) or galaxia.at(key)
+            here.instances.retitle(title or _folder_title(here.instance.folder), address)
+        except GalaxiaError:
+            pass                                         # (closed meanwhile: its title goes with it)
+
     browsers = core.Browsers(tell, open_agent, agent_name, agent_busy=agent_busy, notice=notice,
-                             notification=notification)
+                             notification=notification, titled=titled)
 
     def keep(here, opening: bool = False) -> None:
         """The instance a Browser of the app's (its row made, if it has none yet); at its first use in this process
@@ -220,7 +240,7 @@ def setup(galaxia) -> "core.Browsers":
         if folder and not os.path.isdir(folder):
             raise Invalid(f"no directory {folder}")
         keep(here, opening=True)
-        return {"title": os.path.basename(folder.rstrip("/")) or "Browser"}
+        return {"title": _folder_title(folder)}
 
     @galaxia.instances.on_close
     def closed(here):

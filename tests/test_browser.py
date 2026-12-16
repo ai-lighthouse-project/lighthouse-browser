@@ -21,6 +21,7 @@ import unittest
 import urllib.parse
 import urllib.error
 import urllib.request
+from typing import List
 from unittest import mock
 
 from galaxia_browser import core as browser
@@ -457,6 +458,46 @@ def ax(nid, role, name="", kids=(), parent=None, node=None, value=None, ignored=
     return n
 
 
+class TitledTest(Home):
+    """What a Browser shows said to Lighthouse (instances.retitle, 1.28: the Dock's menu and the list name it so): its
+    shown tab's title, and its address under it; only as they change; off the thread that publishes. No Chrome."""
+
+    def setUp(self):
+        super().setUp()
+        self.said = queue.Queue()
+        self.bs = browser.Browsers(lambda *a: None, titled=lambda *said: self.said.put(said))
+        self.addCleanup(self.bs.close)
+        with mock.patch.object(browser, "available", lambda: True):
+            self.key = self.bs.keep(secrets.token_hex(8), self.root, "g")["key"]
+        self.b = self.bs.get(self.key)
+
+    def next_said(self):
+        return self.said.get(timeout=5)
+
+    def test_the_shown_tab_s_title_and_address_said_as_they_change(self):
+        cart = browser.Tab("T1", "S1", "https://www.example.com/cart/?id=7#top", "Cart")
+        blank = browser.Tab("T2", "S2", "about:blank", "")
+        self.b.tabs, self.b.active = [cart, blank], 0
+        self.b._say_title()
+        self.assertEqual(self.next_said(), (self.key, "Cart", "example.com/cart"))
+        self.b._say_title()                                           # no change: not said again
+        cart.title = "https://www.example.com/cart/?id=7#top"         # no title of its own: Chrome's is its URL
+        self.b._say_title()
+        self.assertEqual(self.next_said(), (self.key, "example.com/cart", ""))   # its address alone, not twice
+        self.b.active = 1                                             # a blank tab shown: nothing (its folder then)
+        self.b._say_title()
+        self.assertEqual(self.next_said(), (self.key, "", ""))
+        self.b.tabs, self.b.active = [], 0
+        self.b._say_title()
+        self.assertTrue(self.said.empty())                            # (nothing again: not said)
+        self.b.saved, self.b.saved_active = [{"url": "https://a.test/"}, {"url": "https://b.test/x", "title": "B"}], 1
+        self.b._say_title()                                           # asleep: the page it keeps as shown
+        self.assertEqual(self.next_said(), (self.key, "B", "b.test/x"))
+        self.b.tabs = [browser.Tab("T3", "S3", "http://localhost:3000/", "  Shop  ")]
+        self.b._publish()                                             # every publish looks
+        self.assertEqual(self.next_said(), (self.key, "Shop", "localhost:3000"))
+
+
 class ShownTest(unittest.TestCase):
     """What UI_JS reports, from a page the platform doesn't control, as the view is told it: checked, cut to size."""
 
@@ -645,6 +686,26 @@ class ChromeBase(Home):
         x, y = self.middle(ref)
         self.b.input([{"type": "mouse", "kind": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1},
                       {"type": "mouse", "kind": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1}])
+
+
+@unittest.skipUnless(browser.available(), "no Chrome here")
+class TitledChromeTest(ChromeBase):
+    """In a real Chrome: the page a Browser goes to said as what it shows (`Browsers.titled`), and the page of the tab
+    switched to."""
+
+    def browsers(self) -> "browser.Browsers":
+        self.titles: List[str] = []
+        return browser.Browsers(lambda *a: None, titled=lambda key, title, address: self.titles.append(title))
+
+    def test_the_page_gone_to_and_the_tab_shown_are_said(self):
+        first = self.serve("first.html", "<title>First page</title><p>one</p>")
+        self.text("navigate", url=first)
+        self.assertTrue(self.until(lambda: self.titles[-1:] == ["First page"], 10), self.titles)
+        self.write("second.html", "<title>Second page</title><p>two</p>")
+        self.b.open_link(first.replace("first.html", "second.html"))   # a new tab, shown
+        self.assertTrue(self.until(lambda: self.titles[-1:] == ["Second page"], 10), self.titles)
+        self.text("tabs", action="switch", index=1)
+        self.assertTrue(self.until(lambda: self.titles[-1:] == ["First page"], 10), self.titles)
 
 
 @unittest.skipUnless(browser.available(), "no Chrome here")

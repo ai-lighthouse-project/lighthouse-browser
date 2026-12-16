@@ -1615,6 +1615,7 @@ class Browser:
         self.esc_sent: Tuple[str, bool] = ("", False)    # in the ag app, whose Esc is ag's, as last told it
         self.cues_on = ""                                # in the ag app, the tab whose page its marks were drawn in
         self.publish_lock = threading.Lock()             # (`_publish`: one thread at a time gives the latest state)
+        self.title_said: Optional[Tuple[str, str]] = None   # what it shows, as Lighthouse was last told (`_say_title`)
         self.publish_due = self.publishing = False
         self.user_at = 0.0                               # when the user last pressed, typed or chose in it
         self.clicked = 0.0                               # when the user or the agent last clicked in it
@@ -2578,10 +2579,45 @@ class Browser:
                         v.give(state=s)
                     self._draw_cues(s)
                 self._design_push()
+                self._say_title()
             except BaseException:
                 with self.publish_lock:
                     self.publishing = False
                 raise
+
+    def shows(self) -> Tuple[str, str]:
+        """What it shows now, in a few words: the page of the tab shown -- (its title, its address: scheme, a leading
+        www., what follows ? or #, and a trailing / left out) -- or, its tabs not open (asleep, or not opened again
+        since its Chrome stopped), of the one it keeps as shown. A page with no title of its own: (its address, "");
+        none, or a blank one: ("", "")."""
+        with self.lock:
+            if self.tabs:
+                tab = self.tabs[self.active] if 0 <= self.active < len(self.tabs) else None
+                title, url = (tab.title, tab.url) if tab is not None else ("", "")
+            else:
+                kept = self.saved[self.saved_active] if 0 <= self.saved_active < len(self.saved) else {}
+                title, url = str(kept.get("title") or ""), str(kept.get("url") or "")
+        url = "" if url in ("", "about:blank") else url
+        address = re.sub(r"^[a-z][a-z0-9+.-]*://(www\.)?", "", re.split(r"[?#]", url)[0], flags=re.I).rstrip("/")
+        title = title.strip()
+        if not title or title == url or title == address:
+            return address, ""
+        return title, address
+
+    def _say_title(self) -> None:
+        """What it shows told Lighthouse as it changes (`Browsers.titled`: its title and address), on the chores
+        thread: a publish never waits for the platform's answer, and the latest is told last (the chores run in
+        turn)."""
+        say = self.browsers.titled
+        if say is None:
+            return
+        now = self.shows()
+        with self.publish_lock:
+            if now == self.title_said:
+                return
+            self.title_said = now
+        key = self.key
+        self.chrome.later(lambda: say(key, *now))
 
     def _save(self) -> None:
         """Its tabs' pages kept, for after the Chrome stopped: at most every second."""
@@ -6596,8 +6632,13 @@ class Browsers:
                  agent_name: Optional[Callable[[str, str], str]] = None,
                  agent_busy: Optional[Callable[[str], Optional[bool]]] = None,
                  notice: Optional[Callable[..., None]] = None,
-                 notification: Optional[Callable[[dict, bool], None]] = None):
+                 notification: Optional[Callable[[dict, bool], None]] = None,
+                 titled: Optional[Callable[[str, str, str], None]] = None):
         self.tell_fn = tell                              # (key, text): what its agent is told (backend.py's)
+        # (key, title, address): what the Browser shows now, said to Lighthouse as it changes (instances.retitle, 1.28:
+        # the Dock's menu and the list name it by its page, its address under it) -- on the Chrome's chores thread,
+        # never one that publishes
+        self.titled = titled
         self.agent_busy = agent_busy                     # (key): whether an agent attached to it is in a turn now -- None,
                                                          # not known (backend.py's): its tabs are kept loaded meanwhile
         # (key, notice key, title, text, where) -> the user notified (Lighthouse's notices.send: the page's pop-up, its

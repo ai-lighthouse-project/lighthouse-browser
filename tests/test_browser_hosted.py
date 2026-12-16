@@ -12,6 +12,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -99,6 +100,29 @@ class AppTest(Faked):
                 fake.open(folder=self.root)
         with self.assertRaisesRegex(Exception, "no directory"):
             fake.open(folder=os.path.join(self.root, "gone"))
+
+    def test_its_title_is_the_page_it_shows_told_lighthouse_as_that_changes(self):
+        """(Lighthouse 1.28: instances.retitle) so its row in the list and the Dock's menu say which Browser shows what"""
+        fake, bs = self.fake()
+        i = fake.open(folder=self.root)
+        b = bs.get(i.id)
+        b.tabs, b.active = [core.Tab("T1", "S1", "https://example.com/", "Example Domain")], 0
+        b._publish()
+        self.assertTrue(until(lambda: fake.instances[i.id].title == "Example Domain"), fake.instances[i.id].title)
+        self.assertEqual(fake.details[i.id], "example.com")                            # its address, under it
+        b.tabs = [core.Tab("T2", "S2", "about:blank", "")]               # a blank tab: titled by its folder again
+        b._publish()
+        self.assertTrue(until(lambda: fake.instances[i.id].title == "site"), fake.instances[i.id].title)
+        b.tabs[0].title = "Example Domain"
+        b._publish()
+        self.assertTrue(until(lambda: fake.instances[i.id].title == "Example Domain"), fake.instances[i.id].title)
+        with mock.patch.object(fake.galaxia, "has", lambda call: call != "instances.retitle"):   # an older Lighthouse
+            b.tabs[0].title = "Elsewhere"
+            b._publish()
+            done = threading.Event()
+            b.chrome.later(done.set)
+            self.assertTrue(done.wait(5))
+        self.assertEqual(fake.instances[i.id].title, "Example Domain")                  # not asked of it
 
     def test_its_settings_given_its_core_at_its_start_and_as_the_user_changes_them(self):
         fake, bs = self.fake()
