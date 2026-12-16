@@ -4471,7 +4471,8 @@ class Browser:
             elif ref in self.kept_picks and self.kept_picks[ref].get("kind") == "element":
                 target, node = self.kept_picks[ref]["target"], self.kept_picks[ref]["node"]
             elif ref in self.kept_picks:
-                raise BrowserError(f"{ref} is a picture, not an element: use its image, or take a snapshot")
+                kind = "a screenshot" if self.kept_picks[ref]["kind"] == "screenshot" else "an area the user picked"
+                raise BrowserError(f"{ref} is {kind}, not an element: use its picture, or a snapshot")
             elif re.fullmatch(r"e\d+", ref) and int(ref[1:]) <= self.ref_n:
                 raise BrowserError(f"{ref} is gone: its page changed since (by you, the user, or itself) -- take a new "
                                    f"snapshot")
