@@ -344,13 +344,22 @@ def _place(change: dict) -> str:
 
 def lines(changes: List[dict]) -> List[str]:
     """The changes as the agent reads them: under each element -- what it is, where it is in the page, the components
-    that draw it, a picture of it with the changes on -- its changes, each with its id."""
+    that draw it, a picture of it with the changes on -- its changes, each with its id. Two texts at one path are two
+    elements there in turn, each under its own heading."""
     out: List[str] = []
-    seen: Dict[Tuple[str, str], List[dict]] = {}
+    seen: Dict[Tuple[str, str], List[List[dict]]] = {}
     for c in changes:
-        seen.setdefault((str(c.get("url") or ""), str(c.get("path") or "")), []).append(c)
-    for (url, path), group in seen.items():
+        groups = seen.setdefault((str(c.get("url") or ""), str(c.get("path") or "")), [[]])
+        if c.get("kind") == "text" and any(x.get("kind") == "text" for x in groups[-1]):
+            groups.append([])                    # another element at that path, one the page put in the first's place
+        groups[-1].append(c)                     # (one element's text is one change: `Browser._design_text`)
+    for (url, path), group in ((k, g) for k, gs in seen.items() for g in gs):
         first = group[0]
+        # A text change knows its element (`el`): the heading's picture is that element's, or none if it is gone. The
+        # other changes' pictures are of whatever is at the path now -- told with each of them, not as the heading's.
+        text = next((c for c in group if c.get("kind") == "text" and c.get("el")), None)
+        image = text.get("image") if text else next((c["image"] for c in group if c.get("image")), None)
+        apart = set() if text is None or image else {c["image"] for c in group if c.get("image") and c is not text}
         page = str(first.get("page") or "")
         out.append(f"{first.get('label') or 'an element'} -- {path or 'the page'}" + (f" -- on {url}" if url else "")
                    + (f" (an iframe in the page {page})" if page else ""))
@@ -368,7 +377,9 @@ def lines(changes: List[dict]) -> List[str]:
                            + " (the path above is where it was)")
             else:
                 out.append(f"  [{c['id']}] {c.get('prop')}: {c.get('before')} → {c.get('after')}, {_place(c)}")
-        image = next((c["image"] for c in group if c.get("image")), None)
+            if c.get("image") in apart:
+                apart.discard(c["image"])
+                out.append(f"    the element at this path now, as it looks with it: {c['image']}")
         if image:
             out.append(f"  as it looks with them: {image}")
     return out
@@ -477,6 +488,18 @@ DESIGN_JS = r"""(() => {
                                           // the frame's size says -- folded in a small frame, whose content it would cover
   const folded = () => (unfolded === null ? innerWidth < 480 || innerHeight < 360 : !unfolded);   // the page's own frame; the selection in another frame; the cover's holes   // where the pointer last was; the elements a state is held on (`hold`)
   const texts = new Map();                // the text changes done in the page: id -> {el, before, after}
+  // A rewritten element's identity, in this document (the script is one per document): a text change is of the element
+  // rewritten, not of whatever is at its path later -- an element the page put in its place is another one. On another
+  // document (the page loaded again) the change is drawn again on the element at its path that says what it did, and
+  // that element takes its identity (`textEl`).
+  const DOC = "d" + Math.random().toString(36).slice(2, 12);
+  const byTid = new Map();                // a rewritten element by its identity
+  const tids = new WeakMap();             // ... and its identity
+  function tidOf(el) {
+    let t = tids.get(el);
+    if (!t) { t = "t" + Math.random().toString(36).slice(2, 12); tids.set(el, t); byTid.set(t, el); }
+    return t;
+  }
   const moves = new Map();                // the elements moved among their siblings: id -> {el, parent, from}
   let grab = null, dropLine = null;       // the selected element pressed, perhaps to drag it to another place
 
@@ -493,6 +516,7 @@ DESIGN_JS = r"""(() => {
     if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   }
   function find(c) {
+    if (c.el) { const el = byTid.get(c.el); return el && el.isConnected ? el : null; }   // a text change's: its own
     try {
       return (c.mark && document.querySelector(`[${MARK}="${c.mark}"]`)) || (c.path && document.querySelector(c.path)) || null;
     } catch (e) { return null; }
@@ -511,7 +535,7 @@ DESIGN_JS = r"""(() => {
       if (c.kind !== "text") continue;
       live.add(c.id);
       const had = texts.get(c.id);
-      const el = had && had.el.isConnected ? had.el : find(c);
+      const el = textEl(c);
       if (!el) continue;
       if (c.html_after != null) {         // its words' own elements as well: put back only on the very markup it was made
         if (el.innerHTML === c.html_before || (had && el.innerHTML === had.html_after)) el.innerHTML = c.html_after;
@@ -542,6 +566,20 @@ DESIGN_JS = r"""(() => {
       if (m.el.isConnected && m.el.parentElement === m.parent) put(m.el, m.parent, m.from);
       moves.delete(id);
     }
+  }
+  function textEl(c) {                    // the element a text change is of here, or null: see DOC
+    if (!c.el) { const had = texts.get(c.id); return had && had.el.isConnected ? had.el : find({ path: c.path }); }
+    const el = byTid.get(c.el);
+    if (el) return el.isConnected ? el : null;            // gone: not the one at its path now
+    if (c.doc === DOC || !c.path) return null;
+    let at = null;
+    try { at = document.querySelector(c.path); } catch (e) { return null; }
+    if (!at || tids.has(at)) return null;
+    const says = c.html_after != null ? [c.html_before, c.html_after].includes(at.innerHTML)
+                                      : [c.before, c.after].includes(at.textContent);
+    if (!says) return null;
+    tids.set(at, c.el); byTid.set(c.el, at);
+    return at;
   }
   // An element's place among its parent's elements (the mode's own aside), and the element put at one.
   const kids = (parent) => [...parent.children].filter((e) => e !== host && e.localName !== "ag-cues");
@@ -859,7 +897,7 @@ DESIGN_JS = r"""(() => {
     if (!after.trim()) { after = ""; e.el.textContent = ""; }   // its text deleted: a change too (no stray <br> left)
     if (after !== e.before && e.n === selN) {
       const html = e.rich && e.html.length <= MAX_HTML && e.el.innerHTML.length <= MAX_HTML ? { html_before: e.html, html_after: e.el.innerHTML } : {};
-      say({ t: "text", n: selN, before: e.before.slice(0, 2000), after: after.slice(0, 2000), ...html });
+      say({ t: "text", n: selN, before: e.before.slice(0, 2000), after: after.slice(0, 2000), el: tidOf(e.el), doc: DOC, ...html });
     }
     draw();
   }

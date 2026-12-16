@@ -192,8 +192,8 @@ WAIT_UNMET = "wait_unmet"   # a background wait or watch ended unmet -- failed, 
                             # user's x: it wakes its agent
 WAIT_NOTE = "wait_note"     # ... its note while it runs (`notify`): it wakes its agent
 DESIGN_PAGE_KEYS = ("id", "kind", "scope", "selector", "wraps", "mark", "path", "prop", "before", "after", "from", "to",
-                    "html_before", "html_after")   # of a design change, what its page's script is given to draw it
-                                                   # (design.py)
+                    "html_before", "html_after", "el", "doc")   # of a design change, what its page's script is given to
+                                                                # draw it (design.py)
 DESIGN_EVENTS = frozenset({"Runtime.bindingCalled", "CSS.styleSheetAdded", "CSS.styleSheetRemoved",
                            "Runtime.executionContextCreated", "Runtime.executionContextDestroyed",
                            "Runtime.executionContextsCleared"})   # what design mode hears of a tab's frames
@@ -4213,7 +4213,9 @@ class Browser:
 
     def _design_text(self, tab: Tab, f: dict, x: dict) -> None:
         """The selected element's text rewritten -- with its markup before and after where its words have elements of
-        their own (bold, a link), for the page to draw it again as it was edited, those kept."""
+        their own (bold, a link), for the page to draw it again as it was edited, those kept. Kept by the element's
+        identity in its document (`el`, `doc`: DESIGN_JS's `tidOf`), not its path: an element the page put at the same
+        path in its place (a tour's next bubble) is another element, its text a change of its own."""
         sel = tab.design_sel
         before, after = (str(x.get(k) or "")[:browser_design.MAX_TEXT] for k in ("before", "after"))
         if not self._design_is_sel(sel, f, x.get("n")):
@@ -4223,8 +4225,11 @@ class Browser:
         html = [x.get(k) for k in ("html_before", "html_after")]
         markup = {"html_before": html[0], "html_after": html[1]} \
             if all(isinstance(h, str) and len(h) <= browser_design.MAX_HTML for h in html) else {}
-        self._design_keep(tab, sel, ("text", sel["path"]), {"kind": "text", "prop": "text", "scope": "element", "selector": "",
-                                                            "wraps": [], "mark": None, "before": before, "after": after, **markup})
+        el, doc = (str(x.get(k) or "") for k in ("el", "doc"))
+        who = {"el": el, "doc": doc} if re.fullmatch(r"t[a-z0-9]{1,16}", el) and re.fullmatch(r"d[a-z0-9]{1,16}", doc) else {}
+        self._design_keep(tab, sel, ("text", who["el"]) if who else ("text", sel["path"]),
+                          {"kind": "text", "prop": "text", "scope": "element", "selector": "", "wraps": [], "mark": None,
+                           "before": before, "after": after, **who, **markup})
 
     def _design_move(self, tab: Tab, f: dict, x: dict) -> None:
         """The selected element dragged to another place among its parent's elements: from `from` to `to` (from 0), of
@@ -4339,10 +4344,11 @@ class Browser:
                 f = frames.get(c.get("frame")) if c["tab"] == tab.id else None
                 if f is None:
                     continue
-                k = (c["frame"], c["path"])
+                el = c.get("el") if c.get("kind") == "text" else None   # a text change's element: the one rewritten, or none
+                k = (c["frame"], c["path"], el)
                 if k not in done:
                     done[k] = None
-                    at = json.dumps({"mark": c.get("mark"), "path": c["path"]})
+                    at = json.dumps({"mark": c.get("mark"), "path": c["path"], **({"el": el} if el else {})})
                     obj = said(f, f"__agDesignUI.find({at})").get("objectId")
                     quads = cdp.call("DOM.getContentQuads", {"objectId": obj}, f["session"]).get("quads") if obj else None
                     if quads:

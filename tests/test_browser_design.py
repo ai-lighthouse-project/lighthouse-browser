@@ -95,6 +95,35 @@ class LinesTest(unittest.TestCase):
             "  as it looks with them: /p.png"])
         self.assertEqual(design.what({"kind": "text", "after": "Hello there"}), 'text → "Hello there"')
 
+    def test_elements_at_one_path_in_turn_are_told_apart(self):
+        base = {"url": "http://localhost/p", "path": "#gx > div.tip", "kind": "text", "scope": "element"}
+        got = design.lines([
+            {**base, "id": "d1", "label": 'div "Step one"', "before": "Step one", "after": ""},
+            {**base, "id": "d2", "label": 'div "Step two for Sam"', "before": "Step two for Sam", "after": "Step two",
+             "image": "/two.png"}])
+        self.assertEqual(got, [
+            'div "Step one" -- #gx > div.tip -- on http://localhost/p',
+            '  [d1] text: "Step one" → "" (deleted)',
+            'div "Step two for Sam" -- #gx > div.tip -- on http://localhost/p',
+            '  [d2] text: "Step two for Sam" → "Step two"',
+            "  as it looks with them: /two.png"])
+
+
+    def test_a_text_s_heading_has_only_its_own_element_s_picture(self):
+        base = {"url": "http://localhost/p", "path": "#b", "label": 'div "Second"'}
+        style = {**base, "id": "d1", "kind": "style", "prop": "width", "before": "300px", "after": "50%",
+                 "scope": "element", "image": "/now.png"}
+        gone = {**base, "id": "d2", "kind": "text", "before": "Second", "after": "Third", "scope": "element",
+                "el": "t1", "doc": "d1"}
+        self.assertEqual(design.lines([style, gone]), [              # its element gone: none, and the style's apart
+            'div "Second" -- #b -- on http://localhost/p',
+            "  [d1] width: 300px → 50%, on this element only",
+            "    the element at this path now, as it looks with it: /now.png",
+            '  [d2] text: "Second" → "Third"'])
+        self.assertEqual(design.lines([style, {**gone, "image": "/b.png"}])[1:], [   # there: its own, as the heading's
+            "  [d1] width: 300px → 50%, on this element only",
+            '  [d2] text: "Second" → "Third"',
+            "  as it looks with them: /b.png"])
 
 PAGE = """<!doctype html><title>Cards</title>
 <style>
@@ -216,6 +245,110 @@ class DesignTest(DesignBase):
         self.assertTrue(self.until(lambda: self.styles("fontSize") == "20px 22px"))
         self.b.design_reset()
         self.assertTrue(self.until(lambda: self.js("b.textContent") == "Second" and self.styles("fontSize") == "20px 16px"))
+
+    def rewrite(self, selector, text):
+        """`selector`'s text rewritten as the user does: a double click in it, `text` typed over it, Enter."""
+        r = self.box(selector)
+        self.click(r["left"] + 30, r["top"] + 16, count=2)
+        self.assertTrue(self.until(lambda: self.js(f"document.querySelector({json.dumps(selector)}).isContentEditable")))
+        self.type(text)
+        self.press("Enter")
+
+    def replace(self, text):
+        """The page puts another element in #b's place, at its path (as a tour shows its next step's bubble)."""
+        self.js("(() => { const n = document.createElement('div'); n.className = 'card'; n.id = 'b';"
+                f" n.textContent = {json.dumps(text)}; document.getElementById('b').replaceWith(n); }})()")
+
+    def drawn(self):
+        """The page's script told the Browser's changes as they are now, and done with them."""
+        self.chores_done()
+        want = [c["id"] for c in self.b.design_changes]
+        self.assertTrue(self.until(lambda: [c["id"] for c in json.loads(self.tab.design_sent)["changes"]] == want))
+        self.ui("0")                                               # (after the page's own evaluation of them)
+
+    def test_text_rewritten_in_an_element_put_in_another_s_place_is_a_change_of_its_own(self):
+        self.select("#b")
+        self.rewrite("#b", "Third")
+        self.assertTrue(self.until(lambda: self.b.design_changes))
+        self.rewrite("#b", "Fourth")                               # the same element again: the same change
+        self.assertTrue(self.until(lambda: self.b.design_changes[0]["after"] == "Fourth"))
+        self.assertEqual(self.changes(), [("d1", "element", "text", "Second", "Fourth")])
+
+        self.replace("Fourth")                                     # B in A's place, saying just what A was rewritten to
+        self.select("#b")
+        self.rewrite("#b", "Fifth")
+        self.assertTrue(self.until(lambda: len(self.b.design_changes) == 2))
+        self.assertEqual(self.changes(), [("d1", "element", "text", "Second", "Fourth"),
+                                          ("d2", "element", "text", "Fourth", "Fifth")])
+
+        # each undone puts back only its own element: A's is gone, and B is not taken for it
+        self.b.design_undo("d2")
+        self.drawn()
+        self.assertEqual(self.js("document.getElementById('b').textContent"), "Fourth")
+        self.b.design_undo("d1")
+        self.drawn()
+        self.assertEqual(self.js("document.getElementById('b').textContent"), "Fourth")
+
+    def test_a_rewritten_element_gone_has_no_picture_of_the_one_in_its_place(self):
+        self.select("#b")
+        self.rewrite("#b", "Third")
+        self.assertTrue(self.until(lambda: self.b.design_changes))
+        self.select("#a")
+        self.rewrite("#a", "Hi")                                   # one still there: its picture
+        self.assertTrue(self.until(lambda: len(self.b.design_changes) == 2))
+        self.replace("Third")                                      # B in A's place, saying what A was rewritten to
+        self.drawn()
+        self.assertEqual(self.js("document.getElementById('b').textContent"), "Third")
+        self.b.design_send(["d1", "d2"], self.told.append)
+        lines = self.told[-1].splitlines()
+        one, two = lines.index('  [d1] text: "Second" → "Third"'), lines.index('  [d2] text: "Hello there" → "Hi"')
+        self.assertFalse(lines[one + 1].startswith("  as it looks with them"))
+        self.assertTrue(lines[two + 1].startswith("  as it looks with them: "))
+
+    def test_a_rewritten_element_gone_lends_its_heading_no_picture_of_the_one_in_its_place(self):
+        self.select("#b")
+        at = self.ui("__agDesignUI.field('width')")
+        self.click(*at, count=3)
+        self.type("50%")
+        self.press("Enter")                                        # its rule's width: of every card, B as well
+        self.assertTrue(self.until(lambda: self.b.design_changes))
+        self.rewrite("#b", "Third")
+        self.assertTrue(self.until(lambda: len(self.b.design_changes) == 2))
+        self.replace("Other")                                      # B in A's place
+        self.drawn()
+        self.b.design_send(["d1", "d2"], self.told.append)
+        lines = self.told[-1].splitlines()
+        self.assertEqual(len([x for x in lines if " -- #b -- on " in x]), 1)
+        style = next(i for i, x in enumerate(lines) if x.startswith("  [d1] width: 300px → 50%"))
+        self.assertTrue(lines[style + 1].startswith("    the element at this path now, as it looks with it: "))
+        self.assertIn('  [d2] text: "Second" → "Third"', lines)
+        self.assertFalse([x for x in lines if x.startswith("  as it looks with them")])   # no heading picture of B
+
+    def test_a_text_undone_leaves_the_element_in_its_place_as_it_is(self):
+        self.select("#b")
+        self.rewrite("#b", "Third")
+        self.assertTrue(self.until(lambda: self.b.design_changes))
+        self.replace("Third")                                      # B in A's place, saying what A was rewritten to
+        self.select("#a")
+        self.rewrite("#a", "Hi")                                   # the changes drawn again: B not taken for A's element
+        self.assertTrue(self.until(lambda: len(self.b.design_changes) == 2))
+        self.drawn()
+        self.b.design_undo("d1")
+        self.drawn()
+        self.assertEqual(self.js("document.getElementById('b').textContent"), "Third")
+
+    def test_a_text_drawn_again_on_a_page_loaded_again_is_still_its_element_s(self):
+        self.select("#b")
+        self.rewrite("#b", "Third")
+        self.assertTrue(self.until(lambda: self.b.design_changes))
+        self.text("navigate", url=self.tab.url)                    # another document: drawn on the element at its path
+        self.assertTrue(self.until(lambda: self.js("document.getElementById('b').textContent") == "Third"))
+        self.select("#b")
+        self.rewrite("#b", "Fourth")                               # that element rewritten again: the same change
+        self.assertTrue(self.until(lambda: self.b.design_changes[0]["after"] == "Fourth"))
+        self.assertEqual(self.changes(), [("d1", "element", "text", "Second", "Fourth")])
+        self.b.design_undo("d1")
+        self.assertTrue(self.until(lambda: self.js("document.getElementById('b').textContent") == "Second"))
 
     def test_the_changes_are_sent_to_the_agent_and_taken_off_once_made(self):
         with self.assertRaises(browser.BrowserError):
