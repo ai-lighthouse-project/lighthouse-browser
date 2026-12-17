@@ -6,7 +6,7 @@ import struct
 import time
 import unittest
 
-from galaxia_browser import core as browser
+from lighthouse_browser import core as browser
 from test_browser import ChromeBase
 
 INNER = """<!doctype html><title>Inner</title><body style="margin:0">

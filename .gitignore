@@ -2,7 +2,7 @@
 node_modules
 test-results/
 playwright-report/
-e2e/galaxia
+e2e/lighthouse
 # its Python package installed in place (pip install -e .), Python's caches, a venv
 *.egg-info/
 __pycache__/

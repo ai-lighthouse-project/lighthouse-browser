@@ -2,12 +2,12 @@
 answered by the backend) and instructions.md (core.instructions()), beside app.toml. Run after changing either, in the
 app's folder:
 
-    python -m galaxia_browser.make
+    python -m lighthouse_browser.make
 """
 import json
 import os
 
-from galaxia_browser import core
+from lighthouse_browser import core
 
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # the app's folder, where app.toml names them
 

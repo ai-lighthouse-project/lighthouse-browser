@@ -18,8 +18,8 @@ from unittest import mock
 from wsproto import ConnectionType, WSConnection
 from wsproto.events import AcceptConnection, CloseConnection, RejectConnection, Request, TextMessage
 
-from galaxia.testing import Platform
-from galaxia_browser import core as browser
+from lighthouse.testing import Platform
+from lighthouse_browser import core as browser
 from _scratch_home import ScratchHomeBase
 from test_browser import Home
 

@@ -17,7 +17,7 @@ import time
 import unittest
 from unittest import mock
 
-from galaxia_browser import core as browser
+from lighthouse_browser import core as browser
 from test_browser import ChromeBase, Home
 from test_browser_desktop import FakeApp, answered, until
 

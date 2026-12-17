@@ -3,15 +3,15 @@
 # comes, and is told what the user does there. In the desktop app its pages are native ones laid over the panel
 # (native_view: the desktop app's link, its native stream); in a browser tab, the app's own Chrome's screen, streamed
 # to the panel. One per Browser started, each with an agent of its own, who alone is given its tools and instructions
-# (tools.json and instructions.md: `python -m galaxia_browser.make` writes them from core.py). Its backend is a process
-# of its own -- a Python package, galaxia_browser/ (pyproject.toml) -- its headless Chrome a child of that process.
+# (tools.json and instructions.md: `python -m lighthouse_browser.make` writes them from core.py). Its backend is a process
+# of its own -- a Python package, lighthouse_browser/ (pyproject.toml) -- its headless Chrome a child of that process.
 name = "browser"
 label = "Browser"
 version = "1"
 description = "a browser you and an agent use together"
 instances = "many"
 access = "task"
-galaxia = "1.22"
+lighthouse = "1.31"
 instructions_file = "instructions.md"
 tools_file = "tools.json"
 mark = "mark.svg"
@@ -86,7 +86,7 @@ name = "browser.pending_notification"
 description = "A Browser wait or watch scheduled for an agent, or removed after it finishes or is cancelled."
 
 [backend]
-command = ["python", "-m", "galaxia_browser.backend"]
+command = ["python", "-m", "lighthouse_browser.backend"]
 
 [panel]
 entry = "panel/index.html"

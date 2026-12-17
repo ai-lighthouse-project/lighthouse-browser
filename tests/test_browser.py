@@ -24,7 +24,7 @@ import urllib.request
 from typing import List
 from unittest import mock
 
-from galaxia_browser import core as browser
+from lighthouse_browser import core as browser
 
 #: A check that holds on any page: for the tests of other things than checks, which an acting tool needs (ExpectTest).
 HOLDS = [{"js": "document.documentElement !== null"}]
@@ -3303,7 +3303,7 @@ class SaveTest(ChromeBase):
         self.assertNotIn("hunter2", html)                                   # never a password
         self.assertRegex(html, r'id="ok" type="checkbox" checked')
         self.assertIn("<option selected", html)
-        for gone in ("<script", "onclick", "javascript:", "insertRule", "galaxia-"):
+        for gone in ("<script", "onclick", "javascript:", "insertRule", "lighthouse-"):
             self.assertNotIn(gone, html)
         shown = self.b.state()["downloads"][-1]
         self.assertEqual((shown["name"], shown["by"], shown["state"], shown["gone"]),
@@ -3362,7 +3362,7 @@ class UsersChromeTest(Home):
         return got["content"][0]["text"]
 
     @unittest.skipUnless(sys.platform == "darwin", "on Linux no frame comes from a tab hidden in the user's Chrome "
-                                                   "(Galaxia's Python server's TODO.md, Browser, Linux)")
+                                                   "(Lighthouse's Python server's TODO.md, Browser, Linux)")
     def test_a_browser_in_the_user_s_chrome(self):
         self.text("navigate", url=os.path.join(self.root, "index.html"))
         self.assertEqual(type(self.bs.chrome.conn), browser.PipeCdp)    # the platform's own, by default

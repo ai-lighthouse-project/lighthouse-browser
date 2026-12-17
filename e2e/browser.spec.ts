@@ -1,18 +1,18 @@
 // The Browser's panel (panel/panel.js), above its actor: what the agent did on the page, said in a line under it
 // (bwFeed) and outlined on it (bwOutline) -- from a Browser's stream, scripted here: the test home has no Browser, nor a
-// Chrome to run one. The panel is the real one, served on the app's own origin, on the panel kit (Galaxia.connect());
+// Chrome to run one. The panel is the real one, served on the app's own origin, on the panel kit (Lighthouse.connect());
 // its requests to its backend are the routes here.
 import type { Page } from "@playwright/test";
-import * as galaxia from "./galaxia/test";
-import { appFrame, desktopApp, engine, expect, test } from "./galaxia/test";
-import { CODEX, NOW } from "./galaxia/home";
+import * as lighthouse from "./lighthouse/test";
+import { appFrame, desktopApp, engine, expect, test } from "./lighthouse/test";
+import { CODEX, NOW } from "./lighthouse/home";
 import { KEY, answer, browserActors, events, openOwn, panel, screen } from "./browser-home";
 
 // The apps' frames in one process in Chrome (Lighthouse's oneProcess): the pointer leaves the list (openOwn) from the
 // Sidebar's frame -- the list, where Lighthouse draws it -- whose hover card, a popup over the page, Playwright's pointer
 // does not otherwise put away (it carries no leave across processes): over the panel, it covers the Browser's page. A
 // Lighthouse from before the Sidebar ships none, and needs none: its list is the page's own.
-(galaxia as { oneProcess?: () => void }).oneProcess?.();
+(lighthouse as { oneProcess?: () => void }).oneProcess?.();
 
 const DELETE = [40, 60, 120, 30]; // where the agent's click was
 const ROW = [30, 50, 400, 50]; // the row whose check failed

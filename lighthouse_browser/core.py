@@ -114,10 +114,10 @@ import time
 import urllib.parse
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from galaxia_browser import design as browser_design
-from galaxia_browser import video as browser_video
-from galaxia_browser import visited
-from galaxia_browser.tlds import TLDS
+from lighthouse_browser import design as browser_design
+from lighthouse_browser import video as browser_video
+from lighthouse_browser import visited
+from lighthouse_browser.tlds import TLDS
 
 DATA = ""                   # the app's own folder (`use`): its database, its Chrome's profile and log, downloads, the
                             # files given pages, the picks' pictures, the capture extension, the mark that the desktop
@@ -240,7 +240,7 @@ CONSOLE_KEEP = 200          # the console messages kept per tab
 CLOSED_KEEP = 25            # tabs closed, kept to reopen (Cmd+Shift+T), latest last
 ICON_MAX = 8000             # characters of a tab's icon's address kept (a data: one can be long), else none
 UI_WORLD = "ag-ui"          # the world UI_JS runs in, in each of a tab's pages: of its own, apart from the page's
-UI_BINDING = "__galaxiaUISay"    # how it tells the platform (Runtime.addBinding, in that world only)
+UI_BINDING = "__lighthouseUISay"    # how it tells the platform (Runtime.addBinding, in that world only)
 UPLOAD_KEEP = 86400.0       # seconds a file the user gave a page is kept (the page reads it when it sends it, later)
 MAX_UPLOAD = 22_000_000     # the largest file the user gives a page through the view (sent as base64, in JSON)
 DOWNLOADS_KEPT = 50         # the downloads a Browser keeps listed (its `downloads` rows), the latest
@@ -366,8 +366,8 @@ def _result(text: str, error: bool = False) -> dict:
 
 
 def use(folder: Optional[str] = None, settings: Optional[Dict[str, Any]] = None) -> None:
-    """What the Browsers work with, as the backend gives it (backend.py): the app's own folder (galaxia.data.folder()),
-    where everything it keeps is (`DATA`); its settings (galaxia.settings.get(): {chrome, profile, video, unload}), given again
+    """What the Browsers work with, as the backend gives it (backend.py): the app's own folder (lighthouse.data.folder()),
+    where everything it keeps is (`DATA`); its settings (lighthouse.settings.get(): {chrome, profile, video, unload}), given again
     each time the user changes them (`SETTINGS`), each read at its next use. Either one left out: as it was."""
     global DATA
     if folder is not None:
@@ -2709,7 +2709,7 @@ class Browser:
             if value is None:
                 raise BrowserError("a value, please")
             what, said = str(value)[:100], f"set {p['type']} field{name} to {str(value)[:100]}"
-        got = self.live().call("Runtime.evaluate", {"expression": f"__galaxiaUI.choose({json.dumps(what)})",
+        got = self.live().call("Runtime.evaluate", {"expression": f"__lighthouseUI.choose({json.dumps(what)})",
                                                     "contextId": p["ctx"], "returnByValue": True}, tab.session)
         if not (got.get("result") or {}).get("value"):
             raise BrowserError("that field is gone from the page", 409)
@@ -2727,7 +2727,7 @@ class Browser:
         if tab.ui_ctx is None:
             raise BrowserError("the page is not ready yet", 409)
         args = ", ".join(json.dumps(a) for a in (str(q)[:500], bool(back), bool(again)))
-        got = cdp.call("Runtime.evaluate", {"expression": f"__galaxiaUI.find({args})", "contextId": tab.ui_ctx,
+        got = cdp.call("Runtime.evaluate", {"expression": f"__lighthouseUI.find({args})", "contextId": tab.ui_ctx,
                                             "returnByValue": True}, tab.session)
         v = (got.get("result") or {}).get("value")
         v = v if isinstance(v, dict) else {}
@@ -5229,8 +5229,8 @@ HIGHLIGHT = {"showInfo": True, "showAccessibilityInfo": True, "contentColor": {"
 # found (`find`).
 # Places are the page's (a frame's own offset added, where it can be: else none, the view using the pointer's).
 UI_JS = r"""(() => {
-  if (globalThis.__galaxiaUI) return;
-  const say = (m) => { try { globalThis.__galaxiaUISay(JSON.stringify(m)); } catch (e) { /* not bound (yet) */ } };
+  if (globalThis.__lighthouseUI) return;
+  const say = (m) => { try { globalThis.__lighthouseUISay(JSON.stringify(m)); } catch (e) { /* not bound (yet) */ } };
   const offset = () => {
     let x = 0, y = 0, w = window;
     try {
@@ -5407,7 +5407,7 @@ UI_JS = r"""(() => {
     setTimeout(() => { if (!e.defaultPrevented) say({ k: 'find' }); }, 0);
   }, true);
 
-  globalThis.__galaxiaUI = {
+  globalThis.__lighthouseUI = {
     choose(v) {                                    // what the user chose in the platform's list or picker
       const el = open;
       if (!el || !el.isConnected) return false;
@@ -5899,7 +5899,7 @@ def instructions() -> str:
         "a button enabled, a row added -- not that what it showed before is gone: many pages show a step in between "
         "(\"Enabling...\") first. Check `document` and `location` rather than a `ref`: what you wait for often replaces "
         "the element.\n"
-        f"- A wait lasts {WAIT_DEFAULT:g} s unless you give `seconds`, {WAIT_MOST:g} at most; in a galaxia_exec "
+        f"- A wait lasts {WAIT_DEFAULT:g} s unless you give `seconds`, {WAIT_MOST:g} at most; in a lighthouse_exec "
         "program it counts against the program's time. For anything that may take more than a minute, or waits on a "
         "person or a job: `background: true` -- it returns at once, and a message from the Browser starts your next "
         f"turn once it is met, fails or runs out ({_span(WAIT_AWAY)} unless you give `seconds`, "
@@ -5924,13 +5924,13 @@ def instructions() -> str:
         "one call with `seconds` (it counts against the program's time), not batches; `whole: true` returns a long "
         "value (a page's HTML) uncut, for the program to keep, not print. `network(request=\"r41\", body=True)` is "
         "that response's body alone, parsed when it is JSON.\n\n"
-        "In a galaxia_exec program, `b = galaxia.app(\"browser\")` gives each tool as a function: its required "
+        "In a lighthouse_exec program, `b = lighthouse.app(\"browser\")` gives each tool as a function: its required "
         "arguments by position, in this order, the rest by name (and `instance=`, where you may use several "
         "Browsers) -- no need for help():\n" + _calls()).strip()
 
 
 def _calls() -> str:
-    """Each tool as a galaxia_exec program calls it (Lighthouse's exec/galaxia.py `_function`: its required arguments
+    """Each tool as a lighthouse_exec program calls it (Lighthouse's exec/lighthouse.py `_function`: its required arguments
     first, then the rest, each in its schema's order), one line each, for `instructions`."""
     lines = []
     for t in TOOLS:
@@ -9386,7 +9386,7 @@ class Browsers:
                        f"{said}. The user sees it in the Browser's downloads; copy or move it with your own file tools.")
 
     def _as_html(self, cdp: Cdp, tab: Tab) -> Tuple[bytes, str]:
-        mark = "galaxia-" + secrets.token_hex(6) + ":"
+        mark = "lighthouse-" + secrets.token_hex(6) + ":"
         got = cdp.call("Runtime.evaluate", {"expression": "{ const args = " + json.dumps({"mark": mark}) + ";\n"
                                             + SAVE_JS + "\n}", "returnByValue": True}, tab.session, timeout=60)
         if got.get("exceptionDetails"):

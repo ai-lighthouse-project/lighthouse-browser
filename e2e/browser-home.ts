@@ -1,14 +1,14 @@
 // The Browser's panel in its browser tests (browser.spec.ts): its actor and its instance in the test home, its panel
-// and its stream, scripted -- the test home has no Browser, nor a Chrome to run one. Lighthouse's helpers (./galaxia: the
+// and its stream, scripted -- the test home has no Browser, nor a Chrome to run one. Lighthouse's helpers (./lighthouse: the
 // test home, `test` with its checks, a panel's faked connection) are linked in by playwright.config.ts.
 import type { FrameLocator, Page, Request, Route } from "@playwright/test";
-import { appOrigin, appsListedAs, fakePanelSocket, pageHomeAs } from "./galaxia/test";
-import { CLAUDE, GATHERER, openActor } from "./galaxia/home";
-import { appItem, inTask, treeAs } from "./galaxia/tree";
+import { appOrigin, appsListedAs, fakePanelSocket, pageHomeAs } from "./lighthouse/test";
+import { CLAUDE, GATHERER, openActor } from "./lighthouse/home";
+import { appItem, inTask, treeAs } from "./lighthouse/tree";
 
 export const KEY = "0123456789abcdef";
 
-/** Whether `url` is the Browser's panel asking its backend for `what` (galaxia.request, galaxia.stream: /api/<what>,
+/** Whether `url` is the Browser's panel asking its backend for `what` (lighthouse.request, lighthouse.stream: /api/<what>,
  * the instance in its query) -- any of its requests, `what` left out. */
 const asked = (url: URL, what?: string): boolean =>
   url.origin === appOrigin("browser") &&
@@ -65,7 +65,7 @@ export async function openOwn(page: Page) {
 /** The Browser's panel: its frame, on the app's own origin, above the actor. */
 export const panel = (page: Page): FrameLocator => page.frameLocator("#top-row .app-pane[data-app=browser] iframe");
 
-/** One frame of the Browser's stream (Response.stream, as galaxia_app's frames.py frames it): its head's length and its
+/** One frame of the Browser's stream (Response.stream, as lighthouse_app's frames.py frames it): its head's length and its
  * data's length (4 bytes each; 0xFFFFFFFF: no data), its head (JSON), its data. */
 function message(head: object, data: Uint8Array | null = null): Buffer {
   const h = Buffer.from(JSON.stringify(head));
@@ -113,4 +113,4 @@ export const events = (states: object[], frame: string, retry = 150): Buffer =>
   ]);
 
 /** The stream's answer: its frames (`events`), as the platform sends a backend's Response.stream. */
-export const screen = (body: Buffer) => ({ status: 200, contentType: "application/vnd.galaxia.frames", body });
+export const screen = (body: Buffer) => ({ status: 200, contentType: "application/vnd.lighthouse.frames", body });

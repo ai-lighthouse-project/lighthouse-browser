@@ -1,6 +1,6 @@
-# The Browser's tests, against Lighthouse checked out from its repository (Lighthouse's galaxia/testing/README.md):
-# its Python tests (tests/, unittest), its backend checked against the protocol (galaxia_app's conformance), its panel
-# linted (galaxia.testing.lint_panels), and
+# The Browser's tests, against Lighthouse checked out from its repository (Lighthouse's lighthouse/testing/README.md):
+# its Python tests (tests/, unittest), its backend checked against the protocol (lighthouse_app's conformance), its panel
+# linted (lighthouse.testing.lint_panels), and
 # its browser tests in Chromium, Firefox and WebKit on a platform of Lighthouse's test home with this app installed
 # (playwright.config.ts).
 #
@@ -19,7 +19,7 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      galaxia_ref:
+      lighthouse_ref:
         description: "Lighthouse's branch, tag or commit to test against (empty: its default branch)"
         type: string
         default: ""
@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 jobs:
-  galaxia-key:
+  lighthouse-key:
     # Whether Lighthouse can be checked out and installed: its deploy key set here. A job of its own, as a job's `if`
     # can't read secrets.
     runs-on: ubuntu-latest
@@ -48,8 +48,8 @@ jobs:
           echo "set=$set" >> "$GITHUB_OUTPUT"
 
   tests:
-    needs: galaxia-key
-    if: needs.galaxia-key.outputs.set == 'true'
+    needs: lighthouse-key
+    if: needs.lighthouse-key.outputs.set == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -62,9 +62,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ai-lighthouse-project/lighthouse
-          ref: ${{ inputs.galaxia_ref }}
+          ref: ${{ inputs.lighthouse_ref }}
           ssh-key: ${{ secrets.GALAXIA_DEPLOY_KEY }}
-          path: galaxia
+          path: lighthouse
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -72,10 +72,10 @@ jobs:
         with:
           node-version: "22"
       - run: corepack enable
-      - name: Lighthouse installed (its agent layer, its test harness and galaxia_app with it)
-        run: pip install -e ../galaxia
+      - name: Lighthouse installed (its agent layer, its test harness and lighthouse_app with it)
+        run: pip install -e ../lighthouse
       - name: Build Lighthouse's platform, its page and its shipped apps (its tests serve them)
-        working-directory: galaxia
+        working-directory: lighthouse
         run: node build.mjs # its workspace's packages installed from its lockfile first, then built
       - name: This app, installed (its dependencies with it)
         run: pip install -e .
@@ -85,12 +85,12 @@ jobs:
       - name: Its Python tests
         run: python -m unittest discover -s tests
       - name: Its backend checked against the protocol
-        run: python -m galaxia_app.conformance --app . -- python -m galaxia_browser.backend
+        run: python -m lighthouse_app.conformance --app . -- python -m lighthouse_browser.backend
       - name: Its panel linted (Lighthouse's panel lint)
-        run: python -m galaxia.testing.lint_panels
+        run: python -m lighthouse.testing.lint_panels
       - name: Its browser tests
         env:
-          GALAXIA_PYTHON: python
+          LIGHTHOUSE_PYTHON: python
         run: pnpm e2e
       - if: failure()
         uses: actions/upload-artifact@v4

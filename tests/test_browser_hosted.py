@@ -1,8 +1,8 @@
-"""The Browser as an app, its backend a process of its own (galaxia_browser.backend, on galaxia_app): driven as Lighthouse
+"""The Browser as an app, its backend a process of its own (lighthouse_browser.backend, on lighthouse_app): driven as Lighthouse
 drives it -- by the fake Lighthouse, in the test's process: its manifest, its settings, its instances, what the user does
 told its agents in their channels, their next message seen, its panel's requests and its stream's frames (their bytes
 raw), what a home had before taken over once -- and served by a real platform on a test home
-(galaxia.testing), the app in its own process: its panel's routes on the app's own origin, its stream through
+(lighthouse.testing), the app in its own process: its panel's routes on the app's own origin, its stream through
 the platform, an older Browser's actor adopted with its tabs.
 
 Run in the app's folder: python -m unittest discover -s tests."""
@@ -17,11 +17,11 @@ import time
 import unittest
 from unittest import mock
 
-from galaxia.testing import Platform
-from galaxia_app import frames
-from galaxia_app.manifest import load
-from galaxia_app.testing import FakeGalaxia
-from galaxia_browser import backend, core, visited
+from lighthouse.testing import Platform
+from lighthouse_app import frames
+from lighthouse_app.manifest import load
+from lighthouse_app.testing import FakeLighthouse
+from lighthouse_browser import backend, core, visited
 from _scratch_home import ScratchHomeBase
 
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # the app's folder: its app.toml
@@ -36,7 +36,7 @@ def until(check, wait: float = 5.0):
 
 
 class Faked(unittest.TestCase):
-    """The backend run by the fake Lighthouse (galaxia_app.testing), its folder in a home of the test's own (`data`); a
+    """The backend run by the fake Lighthouse (lighthouse_app.testing), its folder in a home of the test's own (`data`); a
     folder to work in; no Chrome started (`available` said yes)."""
 
     def setUp(self):
@@ -55,13 +55,13 @@ class Faked(unittest.TestCase):
     def fake(self):
         """The backend's setup run by a fake Lighthouse -> (the fake, the Browsers setup made)."""
         made = {}
-        f = FakeGalaxia(lambda galaxia: made.update(browsers=backend.setup(galaxia)), folder=APP, data=self.data,
+        f = FakeLighthouse(lambda lighthouse: made.update(browsers=backend.setup(lighthouse)), folder=APP, data=self.data,
                         home=self.home)
         self.addCleanup(f.close)
         self.addCleanup(made["browsers"].close)
         return f, made["browsers"]
 
-    def message(self, fake: FakeGalaxia, channel: str, text: str) -> None:
+    def message(self, fake: FakeLighthouse, channel: str, text: str) -> None:
         """The user's message to agent `channel`, stored as the home stores one."""
         with fake.platform.changed:
             fake.platform.rows.append({"row_id": len(fake.rows) + 1, "type": "user_message", "at": 0, "text": None,
@@ -74,7 +74,7 @@ class AppTest(Faked):
         m = load(APP)
         self.assertEqual((m.instances, m.access, m.agent.offered, m.capabilities.native_view, m.capabilities.reads,
                           m.capabilities.context), ("many", "task", True, True, ("user_message",), True))
-        self.assertEqual(list(m.backend.command), ["python", "-m", "galaxia_browser.backend"])
+        self.assertEqual(list(m.backend.command), ["python", "-m", "lighthouse_browser.backend"])
         self.assertEqual([t.name for t in m.tools], [t["name"] for t in core.TOOLS])   # tools.json: core's (make.py)
         self.assertTrue(all(t.handled_by == "backend" for t in m.tools))
         self.assertEqual(m.instructions.strip(), core.instructions().strip())            # instructions.md: core's
@@ -116,7 +116,7 @@ class AppTest(Faked):
         b.tabs[0].title = "Example Domain"
         b._publish()
         self.assertTrue(until(lambda: fake.instances[i.id].title == "Example Domain"), fake.instances[i.id].title)
-        with mock.patch.object(fake.galaxia, "has", lambda call: call != "instances.retitle"):   # an older Lighthouse
+        with mock.patch.object(fake.lighthouse, "has", lambda call: call != "instances.retitle"):   # an older Lighthouse
             b.tabs[0].title = "Elsewhere"
             b._publish()
             done = threading.Event()
@@ -282,7 +282,7 @@ class RequestTest(Faked):
         self.assertEqual(self.post("nav", ["a", "list"]), (400, {"error": "invalid",
                                                                  "message": "a JSON object, please"}))
 
-    def test_a_watch_s_notification_goes_through_galaxia_and_a_tab_is_switched_to_by_its_own_id(self):
+    def test_a_watch_s_notification_goes_through_lighthouse_and_a_tab_is_switched_to_by_its_own_id(self):
         """core's notice callback: notices.send (a watch set), notices.clear by the same key (it ended) -- on the
         Browser's instance; and the panel's `tab` route takes a tab by its id (a link's, or a notification's `where`)."""
         self.bs.notice_fn(self.inst.id, "watch:w1:7", "Parser fixes needs you in the Browser", "you sign in -- tab 1",

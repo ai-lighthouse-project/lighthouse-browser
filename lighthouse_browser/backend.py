@@ -1,6 +1,6 @@
-"""The Browser's backend: a plain program, run as its manifest says (`python -m galaxia_browser.backend`) --
-`setup(galaxia)` registers what it answers on the `galaxia` object (connect()'s, or a test's FakeGalaxia's), then
-`galaxia.run()` serves it until the platform closes the connection, and its Chrome is stopped. The app's side of what
+"""The Browser's backend: a plain program, run as its manifest says (`python -m lighthouse_browser.backend`) --
+`setup(lighthouse)` registers what it answers on the `lighthouse` object (connect()'s, or a test's FakeLighthouse's), then
+`lighthouse.run()` serves it until the platform closes the connection, and its Chrome is stopped. The app's side of what
 core.py does (module doc there):
 
     instances    an instance is a Browser: its key the instance's id, its folder the agent's; asleep with its task;
@@ -24,11 +24,11 @@ core.py does (module doc there):
     the desktop  app's link (`native.on_link`): the Chrome the Browsers' pages are in from then on (core's AppCdp)
     its panel    its requests, each a route (below)
 
-Everything it keeps is in its own folder (galaxia.data.folder(), `<home>/apps/browser/data`): its database (browser.db:
+Everything it keeps is in its own folder (lighthouse.data.folder(), `<home>/apps/browser/data`): its database (browser.db:
 each Browser's tabs, and the pages the Browsers went to, visited.py), its Chrome's profile, log and downloads, the files
 given pages, the picks' pictures; the pages in its Chrome's own history added once to the address bar's (`_seed`).
 
-Its panel's requests (its galaxia.request and galaxia.stream):
+Its panel's requests (its lighthouse.request and lighthouse.stream):
 
     GET  stream?video=&page=&hidden=&native=   its state as it changes, and its screen: frames (Response.stream), each
                                                a head -- `e` what it is: "state" (`s` the Browser's state, core.py's
@@ -61,10 +61,10 @@ import sqlite3
 import threading
 from typing import Any, Dict, Iterator, Optional, Tuple
 
-from galaxia_app import GalaxiaError, Invalid, NotFound, Refused, Response, connect
-from galaxia_interface.events import context_stream
+from lighthouse_app import LighthouseError, Invalid, NotFound, Refused, Response, connect
+from lighthouse_interface.events import context_stream
 
-from galaxia_browser import core, visited
+from lighthouse_browser import core, visited
 
 SCREEN_WAIT = 15.0              # seconds the stream waits for something to send before it looks again
 KINDS = {404: "not_found", 409: "refused"}   # a BrowserError's status -> the kind of refusal its panel is told
@@ -102,12 +102,12 @@ def told(here, text: str) -> None:
         here.events.insert([event], channel=channel)
 
 
-def setup(galaxia) -> "core.Browsers":
-    """The Browser's handlers, registered on `galaxia` -> its Browsers (which the program closes as it ends)."""
-    core.use(galaxia.data.folder(), galaxia.settings.get())
+def setup(lighthouse) -> "core.Browsers":
+    """The Browser's handlers, registered on `lighthouse` -> its Browsers (which the program closes as it ends)."""
+    core.use(lighthouse.data.folder(), lighthouse.settings.get())
     _seed(core.profile_dir())
     lock = threading.Lock()
-    heres: Dict[str, Any] = {}                       # each Browser in use: its instance, bound (galaxia.at)
+    heres: Dict[str, Any] = {}                       # each Browser in use: its instance, bound (lighthouse.at)
     looked: set = set()                              # ... those whose agents attached were looked at in this process
     followers: Dict[Tuple[str, str], Any] = {}       # (its key, an agent's channel) -> that agent's messages followed
     acted: Dict[Tuple[str, str], int] = {}           # ... the row of its message last acted on
@@ -117,7 +117,7 @@ def setup(galaxia) -> "core.Browsers":
         here = heres.get(key)
         if kind is not None and channel:
             if here is None:                             # (a watch set before this process started: its instance bound)
-                here = galaxia.at(key)
+                here = lighthouse.at(key)
             noted(here, text, channel, kind, fields or {})
         elif here is not None:
             told(here, text)
@@ -129,11 +129,11 @@ def setup(galaxia) -> "core.Browsers":
         here = heres.get(key)
         try:
             if here is None:
-                here = galaxia.at(key)
+                here = lighthouse.at(key)
             return str((here.agents.state(channel) or {}).get("status") or "") != "closed"
         except NotFound:
             return False
-        except GalaxiaError:
+        except LighthouseError:
             return None
 
     def agent_name(key: str, channel: str) -> str:
@@ -141,9 +141,9 @@ def setup(galaxia) -> "core.Browsers":
         here = heres.get(key)
         try:
             if here is None:
-                here = galaxia.at(key)
+                here = lighthouse.at(key)
             return str((here.agents.state(channel) or {}).get("name") or "")
-        except GalaxiaError:
+        except LighthouseError:
             return ""
 
     def agent_busy(key: str) -> Optional[bool]:
@@ -152,11 +152,11 @@ def setup(galaxia) -> "core.Browsers":
         here = heres.get(key)
         try:
             if here is None:
-                here = galaxia.at(key)
+                here = lighthouse.at(key)
             channels = here.agents.attached()
         except NotFound:
             return False
-        except GalaxiaError:
+        except LighthouseError:
             return None
         for channel in channels:
             try:
@@ -164,7 +164,7 @@ def setup(galaxia) -> "core.Browsers":
                     return True
             except NotFound:
                 continue
-            except GalaxiaError:
+            except LighthouseError:
                 return None
         return False
 
@@ -174,7 +174,7 @@ def setup(galaxia) -> "core.Browsers":
         Browser's panel, handed `where` (the panel's notices.onOpen)."""
         here = heres.get(key)
         if here is None:
-            here = galaxia.at(key)
+            here = lighthouse.at(key)
         if title is None:
             here.notices.clear(which)
         else:
@@ -183,13 +183,13 @@ def setup(galaxia) -> "core.Browsers":
     def notification(watch: dict, pending: bool) -> None:
         """A passive Chat entry for the agent who scheduled this watch or wait."""
         try:
-            here = heres.get(watch["key"]) or galaxia.at(watch["key"])
+            here = heres.get(watch["key"]) or lighthouse.at(watch["key"])
             key = f"{watch['key']}:{watch['id']}:{watch['set_at']:.9f}"
             payload = {"key": key, "kind": watch["kind"], "label": watch["says"], "started": watch["set_at"],
                        "expires": watch["until"], "pending": pending}
             here.events.insert([{"type": "browser.pending_notification", "id": key + (":set" if pending else ":end"),
                                  "payload": payload}], channel=watch["channel"])
-        except GalaxiaError:
+        except LighthouseError:
             pass  # The watch still runs if Chat's record could not be written.
 
     def titled(key: str, title: str, address: str) -> None:
@@ -197,12 +197,12 @@ def setup(galaxia) -> "core.Browsers":
         the line under it (`detail`) -- said to Lighthouse, which names it by them in the Dock's menu and the list:
         which Browser shows what. A Browser that shows nothing (a blank tab) titled by its folder, as it opens. Not
         said to a Lighthouse before 1.28 (`has`), nor of a Browser closed meanwhile."""
-        if not galaxia.has("instances.retitle"):
+        if not lighthouse.has("instances.retitle"):
             return
         try:
-            here = heres.get(key) or galaxia.at(key)
+            here = heres.get(key) or lighthouse.at(key)
             here.instances.retitle(title or _folder_title(here.instance.folder), address)
-        except GalaxiaError:
+        except LighthouseError:
             pass                                         # (closed meanwhile: its title goes with it)
 
     browsers = core.Browsers(tell, open_agent, agent_name, agent_busy=agent_busy, notice=notice,
@@ -232,7 +232,7 @@ def setup(galaxia) -> "core.Browsers":
 
     # -- its instances
 
-    @galaxia.instances.on_open
+    @lighthouse.instances.on_open
     def opened(here, args):
         if not core.available():
             raise Refused(f"no Chrome here: {core.NO_CHROME}")
@@ -242,7 +242,7 @@ def setup(galaxia) -> "core.Browsers":
         keep(here, opening=True)
         return {"title": _folder_title(folder)}
 
-    @galaxia.instances.on_close
+    @lighthouse.instances.on_close
     def closed(here):
         """Closed for good: its pages closed with it, none left running out of sight (core's `remove`)."""
         with lock:
@@ -251,7 +251,7 @@ def setup(galaxia) -> "core.Browsers":
         unfollow(here.instance.id)
         browsers.remove(here.instance.id)
 
-    @galaxia.instances.on_sleep
+    @lighthouse.instances.on_sleep
     def slept(here):
         """Its task closed: its tabs closed, their pages kept, opened again as they were on its next use."""
         browsers.sleep(here.instance.id)
@@ -267,7 +267,7 @@ def setup(galaxia) -> "core.Browsers":
                                  **({"cancelled": cancelled} if cancelled is not None else {}))
         return run
     for t in core.TOOLS:
-        galaxia.tools.handle(t["name"], tool(t["name"]))
+        lighthouse.tools.handle(t["name"], tool(t["name"]))
 
     def follow(here, channel: str) -> None:
         """The agent `channel`'s messages from the user followed, from its latest on."""
@@ -281,7 +281,7 @@ def setup(galaxia) -> "core.Browsers":
             with lock:
                 acted[k] = max(acted.get(k, 0), after)
             f = here.events.on(["user_message"], lambda h, event: messaged(k, event), channel=channel, after=after)
-        except GalaxiaError:
+        except LighthouseError:
             with lock:
                 followers.pop(k, None)                   # (followed when it attaches again, or at a first use)
             return
@@ -325,27 +325,27 @@ def setup(galaxia) -> "core.Browsers":
             if got:
                 messaged(k, got[0])
 
-    @galaxia.agents.on_attached
+    @lighthouse.agents.on_attached
     def attached(here, channel):
         follow(here, channel)
 
-    @galaxia.agents.on_detached
+    @lighthouse.agents.on_detached
     def detached(here, channel):
         unfollow(here.instance.id, channel)
 
     # -- its settings, and the desktop app's link
 
-    @galaxia.settings.on_change
+    @lighthouse.settings.on_change
     def settings_changed(settings):
         core.use(settings=settings)
 
-    @galaxia.native.on_link
+    @lighthouse.native.on_link
     def native(link):
         """The desktop app connected: its link is the Chrome the Browsers' pages are in from now on (core's AppCdp)."""
         def send(text: str) -> None:
             try:
                 link.send(text)
-            except GalaxiaError as exc:
+            except LighthouseError as exc:
                 raise OSError(str(exc)) from None        # (the Chrome's connection gone: core's word for it)
         return browsers.chrome.attach_app(send, link.close).got
 
@@ -364,7 +364,7 @@ def setup(galaxia) -> "core.Browsers":
                     return Response.error(KINDS.get(exc.status, "invalid"), str(exc), exc.status)
                 except (ValueError, TypeError, OSError) as exc:
                     return Response.error("invalid", f"{type(exc).__name__}: {exc}")
-            galaxia.requests.route(method, path, answered)
+            lighthouse.requests.route(method, path, answered)
             return fn
         return register
 
@@ -668,7 +668,7 @@ def _seed(profile: str) -> None:
 
 
 if __name__ == "__main__":
-    galaxia = connect()
-    browsers = setup(galaxia)
-    galaxia.run()
+    lighthouse = connect()
+    browsers = setup(lighthouse)
+    lighthouse.run()
     browsers.close()                                     # its Chrome stopped with it

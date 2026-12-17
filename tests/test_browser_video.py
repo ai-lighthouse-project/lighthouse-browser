@@ -8,8 +8,8 @@ import secrets
 import time
 import unittest
 
-from galaxia_browser import core as browser
-from galaxia_browser import video as browser_video
+from lighthouse_browser import core as browser
+from lighthouse_browser import video as browser_video
 from test_browser import Home, checked
 
 

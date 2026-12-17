@@ -1,7 +1,7 @@
 {
-  "name": "galaxia-browser",
+  "name": "lighthouse-browser",
   "private": true,
-  "description": "The Browser's browser tests, run as an app's own repository runs them (Lighthouse's galaxia/testing/README.md)",
+  "description": "The Browser's browser tests, run as an app's own repository runs them (Lighthouse's lighthouse/testing/README.md)",
   "type": "module",
   "packageManager": "pnpm@12.16.1",
   "scripts": {

@@ -7,8 +7,8 @@ import json
 import time
 import unittest
 
-from galaxia_browser import core as browser
-from galaxia_browser import design
+from lighthouse_browser import core as browser
+from lighthouse_browser import design
 from test_browser import ChromeBase
 
 

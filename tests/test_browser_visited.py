@@ -9,9 +9,9 @@ import time
 import unittest
 from unittest import mock
 
-from galaxia_app.testing import FakeGalaxia
-from galaxia_browser import backend, visited
-from galaxia_browser import core as browser
+from lighthouse_app.testing import FakeLighthouse
+from lighthouse_browser import backend, visited
+from lighthouse_browser import core as browser
 from test_browser import ChromeBase, Home
 
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # the app's folder: its app.toml
@@ -160,7 +160,7 @@ class RouteTest(Home):
     backend (the fake Lighthouse)."""
 
     def test_the_suggestions_asked_and_one_forgotten(self):
-        with FakeGalaxia(backend.setup, folder=APP, data=browser.DATA, home=self.home) as fake:
+        with FakeLighthouse(backend.setup, folder=APP, data=browser.DATA, home=self.home) as fake:
             browser.in_db(lambda c: visited.visit(c, "https://example.com/a", "A page"))
             got = fake.request(None, "GET", "visited", {"q": "exa"})
             self.assertEqual(got.status, 200)

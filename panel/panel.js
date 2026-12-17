@@ -1,7 +1,7 @@
 // The Browser's panel: a Chrome tab the user and the agent attached to it use together -- its bar (back, forward,
 // reload, the address, Pick, Area, its downloads, "⋯"), its tabs when it has more than one, and its screen, as Chrome casts it over
 // the Browser's stream (`listen`), at the panel's own size (`resize`), the page laid out to it. In the desktop app the
-// tab's own native page is laid over the screen instead (galaxia.ui.nativePlace: `bwNative`): the stream sends no
+// tab's own native page is laid over the screen instead (lighthouse.ui.nativePlace: `bwNative`): the stream sends no
 // screen then. What the user does on the screen -- mouse, wheel, keys, a paste -- goes to the tab as Chrome's own input
 // (`queue`); Cmd+C copies what the page has selected. Pick and Area leave a chip below the page, with a ref the
 // Browser tools take. Picked elements, areas, screenshots and design changes can be sent with a message to a chosen agent.
@@ -10,8 +10,8 @@
 // its outline fading over 3 s. While the panel is seen (`watch`), each action is first shown coming -- the agent's
 // pointer moved to it, "Next: ..." -- a moment before it is done, and Esc, or Stop, stops it.
 //
-// It reaches the rest through the panel kit's `galaxia` object (Galaxia.connect(): the theme, its agent, a link handed
-// to it, the native page), its backend's routes among them (galaxia.request: `post`, `get`; galaxia.stream: `listen`).
+// It reaches the rest through the panel kit's `lighthouse` object (Lighthouse.connect(): the theme, its agent, a link handed
+// to it, the native page), its backend's routes among them (lighthouse.request: `post`, `get`; lighthouse.stream: `listen`).
 (async function () {
   "use strict";
 
@@ -59,12 +59,12 @@
   const ago = agKit.ago;                             // as the platform says it (the panels' kit)
 
   // ---------------------------------------------------------------- Lighthouse around it, and its backend
-  const galaxia = await Galaxia.connect();
-  const NATIVE = galaxia.has("ui.nativePlace");          // in the desktop app: its native pages
+  const lighthouse = await Lighthouse.connect();
+  const NATIVE = lighthouse.has("ui.nativePlace");          // in the desktop app: its native pages
   const PAGE = Math.random().toString(36).slice(2, 12);    // this panel, as its Browser knows it: whether it is seen
   // its backend's routes (backend.py): what it is asked, its JSON answer (a refusal: an Error, its message the backend's)
-  const post = (what, body) => galaxia.request(what, body || {});
-  const get = (what, query) => galaxia.request(what, null, { query });
+  const post = (what, body) => lighthouse.request(what, body || {});
+  const get = (what, query) => lighthouse.request(what, null, { query });
   // a word of what went wrong, under the page a few seconds
   let sayTimer = 0;
   const sayEl = el("div", { class: "bw-say", role: "status", hidden: "" });
@@ -76,7 +76,7 @@
   }
   const bwSay = () => (e) => say(`Browser: ${e.message}`);
   let crew = [];
-  galaxia.ui.actors((group) => { crew = group?.agents || []; });
+  lighthouse.ui.actors((group) => { crew = group?.agents || []; });
 
   // ---------------------------------------------------------------- the view
   const b = { state: null, frameSize: [0, 0], mode: null, queue: [], sending: false, hovering: false, drag: null, sized: "",
@@ -197,9 +197,9 @@
 
   // The native page over the screen, in the desktop app (native_view): where the screen is, and whether something of
   // the panel's own is over it (a menu, the address bar's suggestions: `covered`), told the page each frame and every
-  // 250 ms while one is shown (galaxia.ui.nativePlace) -- a panel without one is not woken each frame for nothing.
-  // While it is covered the desktop app sends a still picture of it (galaxia.ui.nativeStills), drawn in the screen's
-  // own <img>, under what covers it; once it is drawn, the desktop app is told (galaxia.ui.nativeDrawn) and hides the
+  // 250 ms while one is shown (lighthouse.ui.nativePlace) -- a panel without one is not woken each frame for nothing.
+  // While it is covered the desktop app sends a still picture of it (lighthouse.ui.nativeStills), drawn in the screen's
+  // own <img>, under what covers it; once it is drawn, the desktop app is told (lighthouse.ui.nativeDrawn) and hides the
   // page, so the panel's own menu shows over its picture. A picture is drawn at its own size, from the screen's top
   // left -- the page as it was laid out when it was taken -- never stretched to the screen, which may have changed size
   // since (a window resized while a menu is open): past it, the page's own colour at its bottom right corner, not the
@@ -229,7 +229,7 @@
     const said = JSON.stringify(place);
     if (said === native.told) return;
     native.told = said;
-    galaxia.ui.nativePlace(place).catch(() => { native.told = ""; });
+    lighthouse.ui.nativePlace(place).catch(() => { native.told = ""; });
   }
   function nativeLook() {
     if (native.loop || !native.target) return;
@@ -273,7 +273,7 @@
     img.hidden = false;
     await nextFrame();                                 // (drawn in this frame, on screen by the next)
     await nextFrame();
-    if (n === native.stillAsked) galaxia.ui.nativeDrawn(still.target).catch(() => {});
+    if (n === native.stillAsked) lighthouse.ui.nativeDrawn(still.target).catch(() => {});
   }
   // In the desktop app (native_view), the tab's own native page is placed over the screen (`nativeShow`): the stream
   // sends no screen, and the panel says which page it shows.
@@ -287,7 +287,7 @@
     b.areaBtn.setAttribute("aria-pressed", String(st.picking === "area"));
   }
   // The Browser's stream: its state and screen, as its backend sends them (backend.py's `stream`), each a frame
-  // (galaxia.stream): its head (`e` what it is) and its bytes -- a JPEG frame's, a video chunk's, as they are. Joined
+  // (lighthouse.stream): its head (`e` what it is) and its bytes -- a JPEG frame's, a video chunk's, as they are. Joined
   // again `retry` ms after it ends (2 s, unless it said). While the panel is out of sight, it says so (`hidden`), as the
   // platform's page did while its tab was.
   function bwListen(b) {
@@ -296,7 +296,7 @@
     const q = { page: PAGE, ...(NATIVE ? { native: "1" } : typeof VideoDecoder === "function" ? { video: "1" } : {}),
                 ...(!b.seenNow ? { hidden: "1" } : {}) };
     // (b.es: the stream, joined or to be joined again -- the panel's word on being seen goes on meanwhile)
-    const es = b.es = { stream: galaxia.stream("stream", q), retry: 2000 };
+    const es = b.es = { stream: lighthouse.stream("stream", q), retry: 2000 };
     es.stream.on(({ head, data }) => { if (b.es === es) bwTake(b, es, head, data); });
     es.stream.done.then(() => setTimeout(() => { if (b.es === es) { b.es = null; bwListen(b); } }, es.retry));
   }
@@ -578,7 +578,7 @@
   // the box focused again once that is done, as the platform focuses the panel's frame for it, its own focus lost.
   function bwTakeKeys(b, focus) {
     focus();
-    if (NATIVE) galaxia.ui.nativeRelease().then(focus, () => {});
+    if (NATIVE) lighthouse.ui.nativeRelease().then(focus, () => {});
   }
   function bwNewTab(b) {
     post("tab", { action: "new" }).then(() => bwAddrFocus(b)).catch(bwSay(b));
@@ -683,7 +683,7 @@
     scheme = s;
     post("scheme", { scheme: s }).catch(() => { scheme = ""; });
   }
-  galaxia.ui.theme((t) => { theme = (t && t.mode) || "light"; tellScheme(); });   // (what it is now, first)
+  lighthouse.ui.theme((t) => { theme = (t && t.mode) || "light"; tellScheme(); });   // (what it is now, first)
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") tellScheme(true); });
 
   // What the agent did (core.py's `show`: the state's `actions`), as the user is told it: the latest in a line under
@@ -1445,7 +1445,7 @@
 
     let listed;
     try {
-      listed = await galaxia.agents.list({ all: true });
+      listed = await lighthouse.agents.list({ all: true });
     } catch (e) {
       if (!crew.length) err.textContent = e.message;
     }
@@ -1462,7 +1462,7 @@
     }
     for (const [i, a] of agents.entries()) {
       const avatar = a.avatar
-        ? el("img", { src: `${galaxia.origin || ""}/avatars/${encodeURIComponent(a.avatar)}.svg`, alt: "" })
+        ? el("img", { src: `${lighthouse.origin || ""}/avatars/${encodeURIComponent(a.avatar)}.svg`, alt: "" })
         : el("span", { class: "dot", "aria-hidden": "true" });
       rows.push(el("button", { type: "button", class: "recipient", onclick: () => send(a),
         onpointermove: () => mark(i), onfocus: () => mark(i) },
@@ -1652,7 +1652,7 @@
   // one -- and the list closed.
   function bwOpenInFiles(b, path) {
     const href = `ag://files/file/${path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/")}`;
-    galaxia.ui.link(href).then(() => bwDlClose(b), bwSay(b));
+    lighthouse.ui.link(href).then(() => bwDlClose(b), bwSay(b));
   }
 
   // ---------------------------------------------------------------- "⋯": the logins of the user's Chrome, imported
@@ -1742,17 +1742,17 @@
   // ---------------------------------------------------------------- started
   // a link clicked in the platform, in an agent's pane (the open-url intent): opened here -- in the tab shown, if this
   // Browser was just opened for it, else in a new tab (backend.py's `open`)
-  galaxia.intents.on("open-url", (d) => {
+  lighthouse.intents.on("open-url", (d) => {
     if (d && d.url) post("open", { url: String(d.url) }).catch(bwSay(b));
   });
   // a link to one of its tabs clicked in the platform (`ag://browser/tab/<its id>`, app.toml's [[links]]), or its
   // notification of a watch opened (its `where`: the tab's id) -- the panel shown first: that tab shown
   const showTab = (id) => { if (id) post("tab", { action: "switch", id: String(id) }).catch(bwSay(b)); };
-  if (galaxia.links && galaxia.links.onOpen)
-    galaxia.links.onOpen((form, values) => { if (form === "tab/<tab>") showTab(values && values.tab); });
-  if (galaxia.notices && galaxia.notices.onOpen) galaxia.notices.onOpen((where) => showTab(where && where.tab));
+  if (lighthouse.links && lighthouse.links.onOpen)
+    lighthouse.links.onOpen((form, values) => { if (form === "tab/<tab>") showTab(values && values.tab); });
+  if (lighthouse.notices && lighthouse.notices.onOpen) lighthouse.notices.onOpen((where) => showTab(where && where.tab));
   // its agent's next message, seen by the backend, puts the picks away: drawn again with the state that says so
-  if (NATIVE) galaxia.ui.nativeStills((still) => nativeStill(still));
+  if (NATIVE) lighthouse.ui.nativeStills((still) => nativeStill(still));
   bwListen(b);
   bwDraw(b);
   requestAnimationFrame(() => bwResize(b));
