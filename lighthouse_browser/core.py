@@ -1790,12 +1790,21 @@ class Browser:
     def _size(self, cdp: Cdp, tab: Tab) -> None:
         if cdp.mode == "app":                            # a native page: the size of the pane it is placed in
             return
-        w, h, dpr = self.viewport
+        w, h, _ = self.viewport
         try:
-            cdp.call("Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": dpr,
+            cdp.call("Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": self._drawn_at(cdp),
                                                             "mobile": False}, tab.session)
         except CdpError:
             pass
+
+    def _drawn_at(self, cdp: Cdp) -> float:
+        """The density a tab's page is drawn at: in the platform's own Chrome its screen's (video.SCREEN), whatever the
+        view's -- a page drawn at another density than its screen's, Chrome (159) lays a frame of another site in it out
+        at the screen's (an iframe 400x300 says 800x600), and a press in that frame goes to the page instead, at the
+        iframe, as soon as anything of the page's overlaps it (design mode's panel, a site's own menu); elsewhere the
+        view's (`viewport`). The view's density still sizes what is sent of the page -- its frames (`_recast`), its
+        pictures (a screenshot's clip scaled by `dpr / _drawn_at`)."""
+        return float(browser_video.SCREEN) if cdp.mode == "own" else self.viewport[2]
 
     def let_go(self) -> None:
         """`acts`, let go if this thread holds it: once what it does is under way, as the waits after (a site to
@@ -3566,7 +3575,7 @@ class Browser:
         if screenshot:
             w, h, dpr = self.viewport
             image = _save_png(cdp.call("Page.captureScreenshot", {
-                "format": "png", "clip": _clip(cdp, tab, 0, 0, w, h, 1 / dpr),
+                "format": "png", "clip": _clip(cdp, tab, 0, 0, w, h, 1 / self._drawn_at(cdp)),
             }, tab.session, timeout=30)["data"])
             pick = {"kind": "screenshot", "image": image, "label": tab.title or "Page screenshot", "url": tab.url}
         elif box is not None:
@@ -3576,7 +3585,8 @@ class Browser:
             got = cdp.call("Runtime.evaluate", {"returnByValue": True,
                                                 "expression": f"({AREA_JS})({bx}, {by}, {bw}, {bh})"}, tab.session)
             text = (got.get("result") or {}).get("value") or ""
-            image = _save_png(cdp.call("Page.captureScreenshot", {"format": "png", "clip": _clip(cdp, tab, bx, by, bw, bh)},
+            image = _save_png(cdp.call("Page.captureScreenshot", {"format": "png", "clip": _clip(
+                cdp, tab, bx, by, bw, bh, self.viewport[2] / self._drawn_at(cdp))},
                                        tab.session)["data"])
             pick = {"kind": "area", "box": [round(bx), round(by), round(bw), round(bh)], "text": text, "image": image,
                     "label": f"an area {round(bw)}×{round(bh)}", "url": tab.url}
@@ -3608,7 +3618,8 @@ class Browser:
             if w > 0 and h > 0:
                 try:
                     image = _save_png(cdp.call("Page.captureScreenshot", {"format": "png", "clip": _clip(
-                        cdp, tab, max(0, x0 - 6), max(0, y0 - 6), w + 12, h + 12)}, tab.session)["data"])
+                        cdp, tab, max(0, x0 - 6), max(0, y0 - 6), w + 12, h + 12, self.viewport[2] / self._drawn_at(cdp))},
+                        tab.session)["data"])
                 except BrowserError:
                     pass
             label = _named(role or info["tag"], name or info.get("text", "")[:80])
@@ -4450,7 +4461,8 @@ class Browser:
                         x1, y1 = min(vw, max(xs) + ox + 8), min(vh, max(ys) + oy + 8)
                         if x1 - x0 > 1 and y1 - y0 > 1:
                             done[k] = _save_png(cdp.call("Page.captureScreenshot", {
-                                "format": "png", "clip": _clip(cdp, tab, x0, y0, x1 - x0, y1 - y0)}, tab.session)["data"])
+                                "format": "png", "clip": _clip(cdp, tab, x0, y0, x1 - x0, y1 - y0, self.viewport[2] / self._drawn_at(cdp))},
+                                tab.session)["data"])
                 c["image"] = done[k]
         except (BrowserError, KeyError, ValueError):
             pass
@@ -9077,7 +9089,8 @@ class Browsers:
     def _t_screenshot(self, b: Browser, args: dict) -> dict:
         tab = b.tab()
         cdp = self.chrome.cdp()
-        w, h, dpr = b.viewport
+        w, h, _ = b.viewport
+        dpr = b._drawn_at(cdp)                           # (the picture's scale: of the page as it is drawn)
         scale = _number(args, "scale", 0.1, 1, 1)
         params = {"format": "png", "clip": _clip(cdp, tab, 0, 0, w, h, scale / dpr)}
         what = (f"the page as shown, {w:g} x {h:g} pixels: the points `mouse` and `drag` take"

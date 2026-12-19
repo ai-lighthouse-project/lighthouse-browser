@@ -32,8 +32,9 @@ import threading
 import time
 from typing import Callable, Dict, Optional
 
+SCREEN = 2                  # the platform's own Chrome's screen density: its pages are drawn at it (core's `_drawn_at`)
 FLAGS = ["--enable-unsafe-extension-debugging",   # the platform's own Chrome: an extension loaded over its pipe
-         "--force-device-scale-factor=2"]           # its screen at 2x: the JPEG frames, where no video, sharp too
+         f"--force-device-scale-factor={SCREEN}"]   # its screen at 2x: the JPEG frames, where no video, sharp too
 BINDING = "__agVideo"
 START_TRIES = 2             # a capture's start tried so many times (it can fail on Chrome's side, now and then)
 START_WAIT = 2.0            # seconds a start is waited for
